@@ -5,21 +5,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Running the bot
 
 ```bash
-# Activate the virtual environment
 source .venv/bin/activate
-
-# Run the bot
 python bot.py
 ```
 
 ## Environment setup
 
-Copy `.env` and fill in your values:
-
 ```
 DISCORD_TOKEN=your_token_here
-ANNOUNCE_CHANNEL_ID=0          # optional: channel ID for new-hero announcements
-BUILDS_DIR=builds              # optional: path to local build image overrides
+ANNOUNCE_CHANNEL_ID=0    # optional: channel ID for new-hero announcements
 ```
 
 ## Installing dependencies
@@ -30,20 +24,29 @@ pip install -r requirements.txt
 
 ## Architecture
 
-**`bot.py`** is the main entry point. It creates the Discord client, registers slash commands directly (see below), loads game data on `on_ready`, and runs an `auto_refresh` background loop every 4 hours that calls `data.check_for_updates()` to detect upstream changes and optionally announce new heroes to a configured channel.
+The bot has two modules: **`bot.py`** (Discord layer) and **`data.py`** (data layer).
 
-**`commands.py`** defines all five slash commands (`/hero`, `/build`, `/troop`, `/faction`, `/bonds`) inside a single `register(tree)` function, along with autocomplete callbacks and embed builders. To activate these commands, call `commands.register(tree)` from `bot.py` after creating the `CommandTree`.
+**`bot.py`** — single file containing everything Discord-facing:
+- Module-level constants: `RARITY_COLOR`, `RARITY_LABEL`, `BUILD_DIR`, `IMAGE_EXTS`
+- Autocomplete callbacks: `_hero_ac`, `_build_ac`, `_faction_ac` — each returns up to 25 `Choice` objects; `_build_ac` derives candidates from filename stems in `builds/` only, not from `data.BUILDS`
+- Embed builders: `_quickinfo_embeds`, `_bonds_embeds`, `_faction_embed`
+- Slash commands registered directly on `tree` (no separate commands module): `/quickinfo`, `/build`, `/bonds`, `/faction`
+- `auto_refresh` — a `@tasks.loop(hours=4)` that calls `data.check_for_updates()` and announces new heroes to `ANNOUNCE_CHANNEL_ID` if set
 
-**`data.py`** is the data layer. It fetches JS files from the bannernews GitHub repo at startup (`heroesDat_en.js`, `bondDat_en.js`, `soldDat_en.js`, `en_data.js`) using `_extract_array()` to parse embedded JS arrays as JSON. All game data lives in module-level dicts (`HEROES`, `BONDS`, `SOLDIERS`, `BUILDS`, `HERO_NAMES`). Hero keys are always lowercase English names. Russian↔English name translation maps (`_RU_TO_EN`, `_SOLDIER_RU_EN`) are built during `load_heroes()` and `load_soldiers()`, and must be populated before `load_bonds()` or `load_builds()` are called — the order in `load_all()` matters.
-
-## Adding a new slash command
-
-Add the command inside `commands.register()` in `commands.py`. Use the existing autocomplete callbacks (`_hero_ac`, `_troop_ac`, `_faction_ac`) if the command takes a hero/troop/faction argument.
-
-## Local build image overrides
-
-Drop an image file named after the hero (e.g., `builds/leon.png`) into the `builds/` directory. The `/build` command will prefer this image over structured data from `en_data.js`. Supported extensions: `.png`, `.jpg`, `.jpeg`, `.webp`.
+**`data.py`** — fetches and parses JS files from the bannernews GitHub repo:
+- Module-level dicts: `HEROES`, `BONDS`, `SOLDIERS`, `BUILDS`, `HERO_NAMES` — all keyed by lowercase English name
+- Translation maps `_RU_TO_EN` and `_SOLDIER_RU_EN` are populated by `load_heroes()` and `load_soldiers()` respectively; `load_bonds()` and `load_builds()` depend on them — **the order in `load_all()` is load-order-sensitive**
+- All asset image URLs (portrait, chibi, item icon, talent icon, faction icon) are built from the hero's Russian name (`name_ru`) via URL helpers at the bottom of the file
+- `check_for_updates()` polls the GitHub API for the latest commit SHA; the first call seeds the baseline and returns `(False, [])`, subsequent calls reload all data when the SHA changes
 
 ## Data source
 
-All game data is fetched from `https://raw.githubusercontent.com/bannernews/langrisser/master/js/`. The `FACTION_MAP`, `STORY_MAP`, `_WEAPON_EN`, and `_ARMOR_EN` dicts in `data.py` translate Russian codes from that source into English labels.
+All game data is fetched from `https://raw.githubusercontent.com/bannernews/langrisser/master/js/`. The `FACTION_MAP`, `STORY_MAP`, `_WEAPON_EN`, and `_ARMOR_EN` dicts in `data.py` translate Russian codes from that source into English labels. `_RU_SUPPLEMENT` hardcodes English names for heroes not yet in `heroesDat_en.js`.
+
+## Local build image overrides
+
+Drop an image file named after the hero (e.g., `builds/leon.png`) into `builds/`. The `/build` command uses this exclusively — its autocomplete is derived solely from filename stems in this directory. Supported extensions: `.png`, `.jpg`, `.jpeg`, `.webp`. The `/quickinfo` command also falls back to a local image when no structured build data exists.
+
+## Adding a new slash command
+
+Decorate a new async function with `@tree.command(...)` in `bot.py`. Reuse `_hero_ac`, `_build_ac`, or `_faction_ac` via `@app_commands.autocomplete(...)` for hero/build/faction arguments.
