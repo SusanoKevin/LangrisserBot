@@ -1,6 +1,8 @@
 # LangrisserBot
 
-A Discord bot for [Langrisser Mobile](https://langrisser.zlongame.com/main.html) that provides hero info, build, faction, and bond lookups via slash commands. Game data is pulled live from the bannernews community repository and refreshed automatically every 4 hours.
+A Discord bot for [Langrisser Mobile](https://langrisser.zlongame.com/main.html) that puts an entire game's hero database — stats, builds, factions, bond pairings — one slash command away, and keeps itself current automatically.
+
+Game data is synced live from the community-maintained bannernews repository on a 4-hour polling loop, with optional auto-announcements when new heroes drop. No manual data entry, no stale lookups.
 
 ## Commands
 
