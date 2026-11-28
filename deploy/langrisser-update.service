@@ -1,0 +1,9 @@
+[Unit]
+Description=Pull LangrisserBot updates from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=susanokevin29
+ExecStart=/usr/local/bin/langrisser-update.sh
