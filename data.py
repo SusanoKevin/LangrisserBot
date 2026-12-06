@@ -17,7 +17,7 @@ _SOLDIER_ICON_BASE = _IMG + "soldIcons/all/"
 _FACTION_ICON_BASE = _IMG + "hero_filter/factions/"
 _CHIBI_BASE        = _IMG + "heroes/heroes_list/"
 _ITEM_ICON_BASE    = _IMG + "itemIcons/all/"
-_TALENT_ICON_BASE  = _IMG + "skills/personal/"
+_TALENT_ICON_BASE  = _IMG + "heroes/talent/"
 _UA                = {"User-Agent": "KillerWhalesBot"}
 
 FACTION_MAP = {
@@ -136,6 +136,19 @@ def _field(row: list, i: int) -> str:
     return row[i].strip() if i < len(row) and row[i] else ""
 
 
+# Cyrillic letters that look like Latin ones; upstream English names sometimes contain them
+_LOOKALIKES = str.maketrans("АВЕКМНОРСТХаеорсухі", "ABEKMHOPCTXaeopcyxi")
+
+
+def _latinize(s: str) -> str:
+    return s.translate(_LOOKALIKES)
+
+
+def _fix_sp(s: str) -> str:
+    """Upstream sometimes truncates the "SP" suffix to "S" (e.g. "Катапульта S")."""
+    return re.sub(r" S(?=,|$)", " SP", s)
+
+
 def _split_ru(s: str, tr: dict[str, str]) -> list[str]:
     return [tr.get(p.strip().lower(), p.strip()) for p in s.split(",") if p.strip()] if s else []
 
@@ -149,7 +162,7 @@ def load_heroes() -> None:
     rows = _extract_array(_fetch("heroesDat_en.js"), "heroesDat")
     heroes, ru_map = {}, {}
     for row in rows[1:]:
-        if not (name_en := row[1].strip()):
+        if not (name_en := _latinize(row[1].strip())):
             continue
         name_ru = row[0].strip()
         factions, faction_codes, gender = _parse_factions(row[2])
@@ -191,9 +204,11 @@ def load_bonds() -> None:
 
 def load_soldiers() -> None:
     global SOLDIERS, _SOLDIER_RU_EN
-    rows = _extract_array(_fetch("soldDat_en.js"), "soldDat")
+    # SP soldiers live in their own file with the same columns
+    rows = [row for f in ("soldDat_en.js", "soldDat_sp_en.js")
+            for row in _extract_array(_fetch(f), "soldDat")[1:]]
     soldiers, ru_en = {}, {}
-    for row in rows[1:]:
+    for row in rows:
         if not (name_en := row[1].strip()):
             continue
         name_ru = row[0].strip()
@@ -218,25 +233,17 @@ def load_soldiers() -> None:
 
 def load_builds() -> None:
     global BUILDS
-    rows = _extract_array(_fetch("en_data.js"), "dataTable")
-    # data.js (Russian) is the source of talent names used as icon filenames
-    ru_talent: dict[str, str] = {}
-    try:
-        rows_ru = _extract_array(_fetch("data.js"), "dataTable")
-        for row_ru in rows_ru[1:]:
-            if name_ru := _field(row_ru, 0):
-                ru_talent[name_ru] = _field(row_ru, 6)
-    except Exception as e:
-        logger.warning(f"Could not load Russian talent names: {e}")
+    # Brightsummoner (ChrisLLR) has its own page and data file, same columns as en_data.js
+    rows = [row for f in ("en_data.js", "dataTableChrisLLR_en.js")
+            for row in _extract_array(_fetch(f), "dataTable")[1:]]
     builds: dict[str, dict] = {}
-    for row in rows[1:]:
+    for row in rows:
         if not (name_ru := _field(row, 0)):
             continue
         name_en = _RU_TO_EN.get(name_ru.lower(), name_ru)
         builds[name_en.lower()] = {
             "name":           name_en,
             "talent_name":    _field(row, 6),
-            "talent_name_ru": ru_talent.get(name_ru, ""),
             "talent_desc":    _field(row, 7),
             "item_name":      _field(row, 8),
             "item_stats":     ", ".join(
@@ -249,8 +256,8 @@ def load_builds() -> None:
             "sold_atk":       f"+{atk}%" if (atk := _field(row, 19)) else "",
             "sold_def":       f"+{df}%" if (df := _field(row, 20)) else "",
             "sold_mdef":      f"+{mdef}%" if (mdef := _field(row, 21)) else "",
-            "soldiers":       _split_ru(_field(row, 22), _SOLDIER_RU_EN),
-            "soldiers_sp":    _split_ru(_field(row, 23), _SOLDIER_RU_EN),
+            "soldiers":       _split_ru(_fix_sp(_field(row, 22)), _SOLDIER_RU_EN),
+            "soldiers_sp":    _split_ru(_fix_sp(_field(row, 23)), _SOLDIER_RU_EN),
             "weapons":        _split_ru(_field(row, 24), _WEAPON_EN),
             "armor":          _ARMOR_EN.get(ar, ar) if (ar := _field(row, 25)) else "",
         }
@@ -336,8 +343,8 @@ def get_item_icon_url(hero: dict) -> str:
     return (_ITEM_ICON_BASE + urllib.parse.quote(name_ru + ".png")) if name_ru else ""
 
 
-def get_talent_icon_url(build: dict) -> str:
-    name_ru = build.get("talent_name_ru", "")
+def get_talent_icon_url(hero: dict) -> str:
+    name_ru = hero.get("name_ru", "")
     return (_TALENT_ICON_BASE + urllib.parse.quote(name_ru + ".png")) if name_ru else ""
 
 

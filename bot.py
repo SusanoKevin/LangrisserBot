@@ -192,7 +192,7 @@ def _quickinfo_embeds(hero: dict, build: dict | None) -> list[discord.Embed]:
                 desc = desc[:297] + "…"
             talent_val += f"\n*{desc}*"
         e1.add_field(name="Talent", value=talent_val, inline=False)
-    talent_icon = data.get_talent_icon_url(build)
+    talent_icon = data.get_talent_icon_url(hero)
     if talent_icon:
         e1.set_image(url=talent_icon)
     else:
