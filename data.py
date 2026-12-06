@@ -1,5 +1,6 @@
 import re
 import json
+import datetime
 import difflib
 import logging
 import urllib.parse
@@ -72,7 +73,11 @@ _ARMOR_EN = {
 _RU_SUPPLEMENT = {
     "гибискус": "Broken-Winged Bird",
     "рандель":  "Randele",
+    "лейд":     "Laird",  # soldier files misspell Лэйд
 }
+
+# Heroes whose talent icon is missing upstream; the embed falls back to the chibi image
+_NO_TALENT_ICON = {"девушка в доспехах"}
 
 HEROES:     dict[str, dict] = {}
 BONDS:      dict[str, dict] = {}
@@ -147,6 +152,22 @@ def _latinize(s: str) -> str:
 def _fix_sp(s: str) -> str:
     """Upstream sometimes truncates the "SP" suffix to "S" (e.g. "Катапульта S")."""
     return re.sub(r" S(?=,|$)", " SP", s)
+
+
+def _clean_html(s: str) -> str:
+    """Turn the site's <br>/<b> markup into Discord text and drop any other tags."""
+    s = re.sub(r"<\s*br\s*/?>", "\n", s, flags=re.I)
+    s = re.sub(r"<\s*/?\s*b\s*>", "**", s, flags=re.I)
+    return re.sub(r"<[^>]*>", "", s)
+
+
+def _item_name(s: str) -> str:
+    """The site uses "Global - dd.mm.yyyy" as a placeholder until an item's name is listed."""
+    m = re.fullmatch(r"Global\s*-\s*(\d{2}\.\d{2}\.\d{4})", s)
+    if not m:
+        return s
+    d = datetime.datetime.strptime(m.group(1), "%d.%m.%Y")
+    return f"Unnamed (global release {d:%b} {d.day}, {d.year})"
 
 
 def _split_ru(s: str, tr: dict[str, str]) -> list[str]:
@@ -244,14 +265,14 @@ def load_builds() -> None:
         builds[name_en.lower()] = {
             "name":           name_en,
             "talent_name":    _field(row, 6),
-            "talent_desc":    _field(row, 7),
-            "item_name":      _field(row, 8),
+            "talent_desc":    _clean_html(_field(row, 7)),
+            "item_name":      _item_name(_field(row, 8)),
             "item_stats":     ", ".join(
                 f"{lbl} +{v}"
                 for lbl, idx in [("HP",10),("ATK",11),("INT",12),("DEF",13),("MDEF",14),("SKILL",15)]
                 if (v := _field(row, idx))
             ),
-            "item_desc":      _field(row, 16),
+            "item_desc":      _clean_html(_field(row, 16)),
             "sold_hp":        f"+{hp}%" if (hp := _field(row, 18)) else "",
             "sold_atk":       f"+{atk}%" if (atk := _field(row, 19)) else "",
             "sold_def":       f"+{df}%" if (df := _field(row, 20)) else "",
@@ -345,6 +366,8 @@ def get_item_icon_url(hero: dict) -> str:
 
 def get_talent_icon_url(hero: dict) -> str:
     name_ru = hero.get("name_ru", "")
+    if name_ru.lower() in _NO_TALENT_ICON:
+        return ""
     return (_TALENT_ICON_BASE + urllib.parse.quote(name_ru + ".png")) if name_ru else ""
 
 

@@ -52,3 +52,28 @@ def test_talent_icon_uses_hero_talent_folder():
 
 def test_every_hero_has_a_build():
     assert [k for k in data.HEROES if k not in data.BUILDS] == []
+
+
+def test_laird_misspelling_translates():
+    names = {h for s in data.SOLDIERS.values() for h in s["heroes"]}
+    assert "Лейд" not in names
+    assert "Laird" in names
+
+
+def test_girl_in_the_shell_has_no_talent_icon():
+    assert data.get_talent_icon_url(data.HEROES["girl in the shell"]) == ""
+
+
+def test_clean_html_converts_tags():
+    assert data._clean_html("a<br>b< br><b>c</b><i>d</i>") == "a\nb\n**c**d"
+
+
+def test_descriptions_have_no_html():
+    bad = [b["name"] for b in data.BUILDS.values()
+           if re.search(r"<\s*/?[a-z]", b["talent_desc"] + b["item_desc"])]
+    assert bad == []
+
+
+def test_placeholder_item_name_shows_release_date():
+    assert data.BUILDS["ilia"]["item_name"] == "Unnamed (global release Oct 8, 2026)"
+    assert not [b["name"] for b in data.BUILDS.values() if b["item_name"].startswith("Global")]
