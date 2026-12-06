@@ -106,3 +106,16 @@ def test_autocomplete_is_fast_and_capped(ac):
         choices = asyncio.run(fn(None, text))
         assert time.perf_counter() - start < 0.1
         assert len(choices) <= 25
+
+
+@pytest.mark.parametrize("ac,typed,best", [
+    ("_soldier_ac", "wizzard sp", "Wizard SP"),   # typo: closest name first, not alphabetical
+    ("_hero_ac", "Ilia", "Ilia"),                 # exact name beats "Emilia"
+    ("_hero_ac", "leon", "Leon"),
+    ("_hero_ac", "leonhart", "Leonhardt"),
+    ("_item_ac", "dragonslayer gram", "Dragonslayer Gram"),
+    ("_enchant_ac", "fullmoon", "Full Moon"),
+])
+def test_autocomplete_puts_the_best_match_first(ac, typed, best):
+    choices = asyncio.run(getattr(bot, ac)(None, typed))
+    assert choices and choices[0].value == best, [c.value for c in choices[:5]]

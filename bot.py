@@ -83,24 +83,7 @@ def find_image(hero_key: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 async def _hero_ac(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-    q = current.lower()
-    seen: set[str] = set()
-    results: list[app_commands.Choice[str]] = []
-    for name in data.HERO_NAMES:
-        if q in name.lower():
-            results.append(app_commands.Choice(name=name, value=name))
-            seen.add(name)
-        if len(results) >= 25:
-            return results
-    if q and len(results) < 25:
-        for name in data.HERO_NAMES:
-            if name in seen:
-                continue
-            if difflib.SequenceMatcher(None, q, name.lower()).ratio() > 0.45:
-                results.append(app_commands.Choice(name=name, value=name))
-            if len(results) >= 25:
-                break
-    return results
+    return _name_choices(data.HERO_NAMES, current)
 
 
 def _build_stems() -> set[str]:
@@ -148,12 +131,19 @@ async def _faction_ac(interaction: discord.Interaction, current: str) -> list[ap
 
 
 def _name_choices(names: list[str], current: str) -> list[app_commands.Choice[str]]:
-    q = current.lower()
-    hits = [n for n in names if q in n.lower()]
-    if q and len(hits) < 25:
-        hits += [n for n in names if n not in hits
-                 and difflib.SequenceMatcher(None, q, n.lower()).ratio() > 0.45]
-    return [app_commands.Choice(name=n, value=n) for n in hits[:25]]
+    """Up to 25 names, best match first: exact, starts with, contains, then close typos."""
+    q = current.lower().strip()
+    if not q:
+        return [app_commands.Choice(name=n, value=n) for n in names[:25]]
+    ranked = []
+    for n in names:
+        low = n.lower()
+        tier = 0 if low == q else 1 if low.startswith(q) else 2 if q in low else 3
+        ratio = difflib.SequenceMatcher(None, q, low).ratio()
+        if tier < 3 or ratio > 0.45:
+            ranked.append((tier, -ratio, n))
+    ranked.sort()
+    return [app_commands.Choice(name=n, value=n) for _, _, n in ranked[:25]]
 
 
 async def _soldier_ac(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
