@@ -24,3 +24,7 @@ Thumbs.db
 # Claude Code project files
 .claude/
 CLAUDE.md
+
+# Bot data cache
+cache.json
+cache.json.tmp

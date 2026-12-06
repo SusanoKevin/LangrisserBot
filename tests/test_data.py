@@ -77,3 +77,176 @@ def test_descriptions_have_no_html():
 def test_placeholder_item_name_shows_release_date():
     assert data.BUILDS["ilia"]["item_name"] == "Unnamed (global release Oct 8, 2026)"
     assert not [b["name"] for b in data.BUILDS.values() if b["item_name"].startswith("Global")]
+
+
+# --- load lifecycle -------------------------------------------------------
+
+def test_load_all_reports_success():
+    assert data.load_all() is True
+    assert data._load_ok is True
+
+
+def test_cache_restores_data_when_site_is_down(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "_CACHE_PATH", str(tmp_path / "cache.json"))
+    assert data.load_all() is True
+    heroes = dict(data.HEROES)
+    for name in ("HEROES", "BUILDS", "BONDS", "SOLDIERS"):
+        monkeypatch.setattr(data, name, {})
+
+    def offline(*args, **kwargs):
+        raise OSError("offline")
+    monkeypatch.setattr(data, "_fetch", offline)
+    monkeypatch.setattr(data, "_fetch_url", offline)
+
+    assert data.load_all() is False
+    assert data.HEROES == heroes
+    assert data._load_ok is False
+
+
+def test_failed_load_is_retried_even_without_new_commit(monkeypatch):
+    monkeypatch.setattr(data, "_latest_data_sha", lambda: "abc")
+    monkeypatch.setattr(data, "_last_commit_sha", "abc")
+    monkeypatch.setattr(data, "_load_ok", False)
+    calls = []
+    monkeypatch.setattr(data, "load_all", lambda: calls.append(1) or True)
+    updated, _ = data.check_for_updates()
+    assert calls and updated
+    assert data._last_commit_sha == "abc"
+
+
+def test_commit_not_recorded_when_reload_fails(monkeypatch):
+    monkeypatch.setattr(data, "_latest_data_sha", lambda: "new")
+    monkeypatch.setattr(data, "_last_commit_sha", "old")
+    monkeypatch.setattr(data, "_load_ok", True)
+    monkeypatch.setattr(data, "load_all", lambda: False)
+    updated, _ = data.check_for_updates()
+    assert not updated
+    assert data._last_commit_sha == "old"
+
+
+def test_first_check_after_good_load_only_seeds(monkeypatch):
+    monkeypatch.setattr(data, "_latest_data_sha", lambda: "seed")
+    monkeypatch.setattr(data, "_last_commit_sha", "")
+    monkeypatch.setattr(data, "_load_ok", True)
+    monkeypatch.setattr(data, "load_all", lambda: pytest.fail("should not reload"))
+    assert data.check_for_updates() == (False, [])
+    assert data._last_commit_sha == "seed"
+
+
+# --- new data -------------------------------------------------------------
+
+def test_recommended_build_light_of_genesis():
+    data.load_all()
+    rec = data.BUILDS["light of genesis"]["rec"]
+    assert rec["enchants"] == ["Full Moon", "Breeze"]
+    assert rec["pve"] == "4" and rec["pvp"] == "4"
+    assert rec["weapon"] and rec["soldiers"]
+
+
+def test_recommended_builds_are_english():
+    names = [n for b in data.BUILDS.values() if b.get("rec")
+             for k in ("enchants", "weapon", "armor", "helmet", "accessory", "soldiers")
+             for n in b["rec"][k]]
+    bad = [n for n in names if CYRILLIC.search(n)]
+    assert len(names) > 2000
+    assert len(bad) <= len(names) // 100, bad
+
+
+def test_chibi_uses_letter_from_class_stats():
+    assert data.get_chibi_url(data.HEROES["aaron"]).endswith("/Chibi/0B.png")
+
+
+def test_items_enchants_and_skills_loaded():
+    assert data.ITEMS["angel feather"]["desc"].startswith("HP +10%")
+    assert len(data.ENCHANTS) >= 19
+    assert data.ENCHANTS["full moon"]["four"]
+    skills = data.SKILLS["light of genesis"]
+    assert skills[0]["name"] == "Holy Illumination"
+    assert skills[0]["type"] == "magical damage"
+
+
+def test_health_report_is_clean():
+    assert data.health_report() == []
+
+
+def test_clean_html_decodes_entities_and_mixed_script_typos():
+    assert data._clean_html("(Conditions&nbsp;SP)") == "(Conditions SP)"
+    assert data._clean_html("DEF, МDEF +5%, 1.6х damage") == "DEF, MDEF +5%, 1.6x damage"
+    assert data._clean_html("нет") == "нет"  # real Russian words stay
+
+
+def test_chibi_without_letter_uses_plain_zero(monkeypatch):
+    monkeypatch.setattr(data, "_CHIBI_PATH", {})  # no file list: fall back to the letter rule
+    assert data.get_chibi_url(data.HEROES["erza"]).endswith("/Chibi/0.png")
+
+
+SAMPLE_TREE = [
+    "images/heroes/heroes_list/Эрза/Chibi/0.png",
+    "images/heroes/heroes_list/Эрза/Chibi/2.png",
+    "images/heroes/heroes_list/Аарон/Chibi/0B.png",
+    "images/heroes/heroes_list/Метью Ас/Chibi/0B.png",
+    "images/heroes/heroes_list/Метью Конь/Chibi/0A.png",
+    "images/head/Метью.png",
+]
+
+
+def test_chibi_paths_follow_real_files():
+    paths = data._chibi_paths(SAMPLE_TREE, {"эрза": "", "аарон": "B", "метью": ""},
+                              ["Эрза", "Аарон", "Метью", "Нет такого"])
+    assert paths == {
+        "эрза": "Эрза/Chibi/0.png",
+        "аарон": "Аарон/Chibi/0B.png",
+        "метью": "Метью Ас/Chibi/0B.png",   # folder named after a class variant
+    }
+
+
+def test_hero_without_chibi_file_gets_portrait(monkeypatch):
+    monkeypatch.setattr(data, "_CHIBI_PATH", {"эрза": "Эрза/Chibi/0.png"})
+    hero = data.HEROES["aaron"]
+    assert data.get_chibi_url(hero) == data.get_portrait_url(hero)
+
+
+def test_every_hero_has_an_existing_chibi_or_portrait():
+    data.load_all()
+    assert data._CHIBI_PATH, "file list from the GitHub tree API did not load"
+    assert [h["name"] for h in data.HEROES.values()
+            if h["name_ru"].lower() not in data._CHIBI_PATH] == []
+
+
+# --- offline mode ---------------------------------------------------------
+
+def test_offline_mode_uses_only_the_saved_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "_CACHE_PATH", str(tmp_path / "cache.json"))
+    assert data.load_all() is True          # online load writes the copy
+    heroes = dict(data.HEROES)
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("offline mode must not touch the network")
+    for fn in ("_fetch", "_fetch_url", "_api_get"):
+        monkeypatch.setattr(data, fn, no_network)
+    monkeypatch.setattr(data, "_OFFLINE", True)
+    monkeypatch.setattr(data, "HEROES", {})
+
+    assert data.load_all() is True
+    assert data.HEROES == heroes and data._load_ok
+    assert data.check_for_updates() == (False, [])
+    assert data.health_report() == []
+
+
+def test_offline_mode_without_saved_copy_fails_cleanly(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "_CACHE_PATH", str(tmp_path / "missing.json"))
+    monkeypatch.setattr(data, "_OFFLINE", True)
+    assert data.load_all() is False
+
+
+def test_chibi_list_survives_github_api_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "_CACHE_PATH", str(tmp_path / "cache.json"))
+    monkeypatch.setattr(data, "load_chibis", lambda: data.__dict__.update(_CHIBI_PATH={"эрза": "Эрза/Chibi/0.png"}))
+    assert data.load_all()                       # saves a copy with the chibi list
+
+    def api_down():
+        raise OSError("rate limit exceeded")
+    monkeypatch.setattr(data, "load_chibis", api_down)
+    monkeypatch.setattr(data, "_CHIBI_PATH", {})  # fresh process
+    assert data.load_all()
+    assert data._CHIBI_PATH == {"эрза": "Эрза/Chibi/0.png"}

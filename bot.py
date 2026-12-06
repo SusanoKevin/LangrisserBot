@@ -24,6 +24,10 @@ if not token:
     raise RuntimeError("DISCORD_TOKEN is not set. Add it to your .env file.")
 
 ANNOUNCE_CHANNEL_ID = int(os.getenv("ANNOUNCE_CHANNEL_ID", "0"))
+ADMIN_CHANNEL_ID    = int(os.getenv("ADMIN_CHANNEL_ID", "0"))   # optional: data health alerts
+
+REFRESH_HOURS = 4
+RETRY_MINUTES = 10   # while the last load failed
 
 BUILD_DIR = "builds"
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
@@ -47,6 +51,9 @@ RARITY_LABEL = {
 _FOOTER     = "Data: bannernews.github.io/langrisser"
 _SITE_URL   = "https://bannernews.github.io/langrisser/heroes_en.html"
 _NOT_LOADED = "Game data is still loading — try again in a moment."
+_TALENT_MAX = 2500   # leaves room for the rest of the 6,000-character message
+_EMBED_BUDGET = 5500
+_GEAR_NOTE  = "Build made when the hero was released; reference only."
 
 intents = discord.Intents.default()
 client  = discord.Client(intents=intents)
@@ -140,6 +147,27 @@ async def _faction_ac(interaction: discord.Interaction, current: str) -> list[ap
     return [app_commands.Choice(name=f, value=f) for f in sorted(seen)][:25]
 
 
+def _name_choices(names: list[str], current: str) -> list[app_commands.Choice[str]]:
+    q = current.lower()
+    hits = [n for n in names if q in n.lower()]
+    if q and len(hits) < 25:
+        hits += [n for n in names if n not in hits
+                 and difflib.SequenceMatcher(None, q, n.lower()).ratio() > 0.45]
+    return [app_commands.Choice(name=n, value=n) for n in hits[:25]]
+
+
+async def _soldier_ac(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return _name_choices(sorted(s["name"] for s in data.SOLDIERS.values()), current)
+
+
+async def _item_ac(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return _name_choices(sorted(i["name"] for i in data.ITEMS.values()), current)
+
+
+async def _enchant_ac(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return _name_choices(sorted(e["name"] for e in data.ENCHANTS.values()), current)
+
+
 # ---------------------------------------------------------------------------
 # Embed builders
 # ---------------------------------------------------------------------------
@@ -185,13 +213,8 @@ def _quickinfo_embeds(hero: dict, build: dict | None) -> list[discord.Embed]:
         return [e1]
 
     if build.get("talent_name"):
-        talent_val = build["talent_name"]
-        if build.get("talent_desc"):
-            desc = build["talent_desc"]
-            if len(desc) > 300:
-                desc = desc[:297] + "…"
-            talent_val += f"\n*{desc}*"
-        e1.add_field(name="Talent", value=talent_val, inline=False)
+        # The description holds 4,096 characters, so long talents are not cut mid-sentence
+        e1.description = f"**Talent: {build['talent_name']}**\n" + _clip(build.get("talent_desc", ""), _TALENT_MAX)
     talent_icon = data.get_talent_icon_url(hero)
     if talent_icon:
         e1.set_image(url=talent_icon)
@@ -291,23 +314,135 @@ def _faction_embed(faction_name: str, heroes: list[dict], faction_code: str = ""
     return embed
 
 
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _stars(n: str) -> str:
+    return f"{'★' * int(n)} ({n})" if n.isdigit() else (n or "?")
+
+
+def _gear_embed(hero: dict, rec: dict) -> discord.Embed:
+    embed = discord.Embed(title=f"Recommended build: {hero['name']}",
+                          color=RARITY_COLOR.get(hero.get("rarity", ""), 0x4169E1),
+                          url=data.get_hero_page_url(hero) or _SITE_URL)
+    if portrait := data.get_portrait_url(hero):
+        embed.set_thumbnail(url=portrait)
+    if rec["pve"] or rec["pvp"]:
+        embed.add_field(name="Rating", value=f"PvE {_stars(rec['pve'])}\nPvP {_stars(rec['pvp'])}", inline=False)
+    for label, key in [("Enchantments", "enchants"), ("Weapon", "weapon"), ("Armor", "armor"),
+                       ("Helmet", "helmet"), ("Accessory", "accessory"), ("Soldiers", "soldiers")]:
+        if rec.get(key):
+            embed.add_field(name=label, value=_clip(", ".join(rec[key]), 1024), inline=key != "soldiers")
+    embed.set_footer(text=f"{_GEAR_NOTE} • {_FOOTER}")
+    return embed
+
+
+def _skills_embed(hero: dict, skills: list[dict]) -> discord.Embed:
+    embed = discord.Embed(title=f"Skills: {hero['name']}", color=0x8A2BE2,
+                          url=data.get_hero_page_url(hero) or _SITE_URL)
+    if portrait := data.get_portrait_url(hero):
+        embed.set_thumbnail(url=portrait)
+    shown = skills[:25]
+    per_skill = min(1024, _EMBED_BUDGET // max(1, len(shown)))
+    for sk in shown:
+        facts = [sk["type"].capitalize()] + [f"{lbl} {v}" for lbl, v in
+                 [("Cost", sk["cost"]), ("CD", sk["cd"]), ("Range", sk["range"]), ("Span", sk["span"])] if v]
+        header = "*" + " · ".join(f for f in facts if f) + "*\n"
+        embed.add_field(name=_clip(sk["name"], 256),
+                        value=header + _clip(sk["desc"] or "-", max(1, per_skill - len(header))),
+                        inline=False)
+    embed.set_footer(text=_FOOTER)
+    return embed
+
+
+def _soldier_embed(sold: dict) -> discord.Embed:
+    embed = discord.Embed(title=sold["name"], description=_clip(data._clean_html(sold.get("desc", "")), 2000),
+                          color=0xB8860B)
+    if icon := data.get_soldier_icon_url(sold):
+        embed.set_thumbnail(url=icon)
+    for label, key in [("HP", "hp"), ("ATK", "atk"), ("DEF", "def"), ("MDEF", "mdef"),
+                       ("Mobility", "mobility"), ("Range", "range"),
+                       ("Class", "troop_class"), ("Move type", "move_type")]:
+        if sold.get(key):
+            embed.add_field(name=label, value=str(sold[key]).title() if key == "troop_class" else sold[key])
+    if sold.get("heroes"):
+        embed.add_field(name="Heroes", value=_clip(", ".join(sold["heroes"]), 1024), inline=False)
+    embed.set_footer(text=_FOOTER)
+    return embed
+
+
+def _item_embed(item: dict) -> discord.Embed:
+    embed = discord.Embed(title=item["name"], description=_clip(item.get("desc", ""), 2000), color=0x708090)
+    if icon := data.get_common_item_icon_url(item):
+        embed.set_thumbnail(url=icon)
+    if item.get("slot"):
+        embed.add_field(name="Slot", value=item["slot"])
+    if item.get("stats"):
+        embed.add_field(name="Stats", value=item["stats"])
+    embed.set_footer(text=_FOOTER)
+    return embed
+
+
+def _enchant_embed(ench: dict) -> discord.Embed:
+    embed = discord.Embed(title=ench["name"], color=0x20B2AA)
+    embed.set_thumbnail(url=ench["icon"])
+    for line in (ench.get("two"), ench.get("four")):
+        if line:
+            pieces, _, effect = line.partition(":")
+            embed.add_field(name=f"{pieces.strip()} pieces", value=_clip(effect.strip() or line, 1024), inline=False)
+    embed.set_footer(text=_FOOTER)
+    return embed
+
+
 # ---------------------------------------------------------------------------
 # Auto-refresh loop
 # ---------------------------------------------------------------------------
 
-@tasks.loop(hours=4)
+_last_health: list[str] = []
+
+
+async def _report_health() -> None:
+    """Log data problems, and post them to ADMIN_CHANNEL_ID when they change."""
+    global _last_health
+    loop = asyncio.get_event_loop()
+    problems = await loop.run_in_executor(None, data.health_report)
+    if problems == _last_health:
+        return
+    _last_health = problems
+    for p in problems:
+        logger.warning(f"Data health: {p}")
+    channel = client.get_channel(ADMIN_CHANNEL_ID) if ADMIN_CHANNEL_ID else None
+    if channel:
+        text = "\n".join(f"• {p}" for p in problems) or "All data checks pass again."
+        try:
+            await channel.send(f"**BannerNews data health**\n{text}"[:2000])
+        except discord.HTTPException as e:
+            logger.error(f"Failed to send health report: {e}")
+
+
+def _set_refresh_interval() -> None:
+    """Retry every few minutes while the last load failed, else check every few hours."""
+    want = (0, RETRY_MINUTES) if not data._load_ok else (REFRESH_HOURS, 0)
+    if (auto_refresh.hours, auto_refresh.minutes) != want:
+        auto_refresh.change_interval(hours=want[0], minutes=want[1])
+
+
+@tasks.loop(hours=REFRESH_HOURS)
 async def auto_refresh():
     loop = asyncio.get_event_loop()
     try:
         updated, new_heroes = await loop.run_in_executor(None, data.check_for_updates)
     except Exception as e:
         logger.error(f"Update check failed: {e}")
-        return
+        updated, new_heroes = False, []
+    _set_refresh_interval()
 
     if not updated:
         return
 
     logger.info(f"Data refreshed. {len(new_heroes)} new hero(es): {new_heroes}")
+    await _report_health()
 
     if new_heroes and ANNOUNCE_CHANNEL_ID:
         channel = client.get_channel(ANNOUNCE_CHANNEL_ID)
@@ -442,12 +577,96 @@ async def faction(interaction: discord.Interaction, name: str):
     await interaction.response.send_message(embed=_faction_embed(faction_display, matched, faction_code))
 
 
+async def _hero_or_reply(interaction: discord.Interaction, hero: str) -> dict | None:
+    """Resolve a hero name, replying with an error when it can't be used."""
+    if not data.HEROES:
+        await interaction.response.send_message(_NOT_LOADED, ephemeral=True)
+        return None
+    key = data.find_hero(hero)
+    if key is None:
+        await interaction.response.send_message(f"Hero `{hero}` not found.", ephemeral=True)
+        return None
+    return data.HEROES[key]
+
+
+@tree.command(name="gear", description="BannerNews recommended gear, enchantments and soldiers for a hero")
+@app_commands.describe(hero="Hero name")
+@app_commands.autocomplete(hero=_hero_ac)
+async def gear(interaction: discord.Interaction, hero: str):
+    if not (hero_info := await _hero_or_reply(interaction, hero)):
+        return
+    rec = (data.BUILDS.get(hero_info["name"].lower()) or {}).get("rec")
+    if not rec:
+        await interaction.response.send_message(
+            f"BannerNews has no recommended build for **{hero_info['name']}** yet.", ephemeral=True)
+        return
+    await interaction.response.send_message(embed=_gear_embed(hero_info, rec))
+
+
+@tree.command(name="skills", description="A hero's personal skills")
+@app_commands.describe(hero="Hero name")
+@app_commands.autocomplete(hero=_hero_ac)
+async def skills(interaction: discord.Interaction, hero: str):
+    if not (hero_info := await _hero_or_reply(interaction, hero)):
+        return
+    hero_skills = data.SKILLS.get(hero_info["name"].lower())
+    if not hero_skills:
+        await interaction.response.send_message(
+            f"No skill data found for **{hero_info['name']}**.", ephemeral=True)
+        return
+    await interaction.response.send_message(embed=_skills_embed(hero_info, hero_skills))
+
+
+async def _lookup(interaction: discord.Interaction, table: dict, query: str, kind: str) -> dict | None:
+    if not table:
+        await interaction.response.send_message(_NOT_LOADED, ephemeral=True)
+        return None
+    key = data.best_match(query, list(table.keys()))
+    if key is None:
+        await interaction.response.send_message(f"{kind} `{query}` not found.", ephemeral=True)
+        return None
+    return table[key]
+
+
+@tree.command(name="soldier", description="Stats and description for a soldier")
+@app_commands.describe(name="Soldier name")
+@app_commands.autocomplete(name=_soldier_ac)
+async def soldier(interaction: discord.Interaction, name: str):
+    if sold := await _lookup(interaction, data.SOLDIERS, name, "Soldier"):
+        await interaction.response.send_message(embed=_soldier_embed(sold))
+
+
+@tree.command(name="item", description="Stats and effect for a piece of common equipment")
+@app_commands.describe(name="Item name")
+@app_commands.autocomplete(name=_item_ac)
+async def item(interaction: discord.Interaction, name: str):
+    if found := await _lookup(interaction, data.ITEMS, name, "Item"):
+        await interaction.response.send_message(embed=_item_embed(found))
+
+
+@tree.command(name="enchant", description="Set bonuses for an enchantment")
+@app_commands.describe(name="Enchantment name")
+@app_commands.autocomplete(name=_enchant_ac)
+async def enchant(interaction: discord.Interaction, name: str):
+    if found := await _lookup(interaction, data.ENCHANTS, name, "Enchantment"):
+        await interaction.response.send_message(embed=_enchant_embed(found))
+
+
 # ---------------------------------------------------------------------------
 # Events
 # ---------------------------------------------------------------------------
 
+_started = False
+
+
 @client.event
 async def on_ready():
+    # on_ready fires again after a full reconnect; the startup work must only run once
+    global _started
+    if _started:
+        logger.info("Reconnected to Discord")
+        return
+    _started = True
     logger.info(f"Logged in as {client.user} — loading game data...")
     loop = asyncio.get_event_loop()
 
@@ -464,7 +683,9 @@ async def on_ready():
         f"{len(data.BONDS)} bonds, "
         f"{len(data.BUILDS)} builds loaded."
     )
+    _set_refresh_interval()
     auto_refresh.start()
+    await _report_health()
 
 
 # ---------------------------------------------------------------------------

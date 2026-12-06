@@ -8,11 +8,15 @@ Game data is synced live from the community-maintained bannernews repository on 
 
 | Command | Description |
 |---|---|
-| `/hero [name]` | Hero stats, faction, rarity, and portrait. Omit name to list all heroes. |
-| `/build <name>` | Talent, personal item, recommended soldiers, and gear restrictions. |
-| `/troop [name]` | Troop stats and which heroes use them. Omit name to list all troops. |
+| `/quickinfo [hero]` | Faction, rarity, full talent, exclusive item, soldier bonuses, recommended soldiers and gear restrictions. Omit the hero to list all heroes. |
+| `/gear <hero>` | BannerNews recommended build: enchantments, weapon, armor, helmet, accessory, soldiers, PvE/PvP rating. |
+| `/skills <hero>` | A hero's personal skills with cost, cooldown, range and span. |
+| `/build <hero>` | Community build image, where one exists. |
+| `/bonds <hero>` | A hero's DEF/ATK bond partners and who needs them. |
 | `/faction <name>` | All heroes in a faction grouped by rarity. |
-| `/bonds <name>` | A hero's DEF/ATK bond partners and who needs them. |
+| `/soldier <name>` | Soldier stats, move type, description and the heroes who use it. |
+| `/item <name>` | Common equipment stats and effect. |
+| `/enchant <name>` | Enchantment 2-piece and 4-piece bonuses. |
 
 ## Setup
 
@@ -31,6 +35,10 @@ Game data is synced live from the community-maintained bannernews repository on 
    ```
    DISCORD_TOKEN=your_token_here
    ANNOUNCE_CHANNEL_ID=0        # optional: channel ID for new-hero announcements
+   ADMIN_CHANNEL_ID=0           # optional: channel ID for data health alerts
+   CACHE_PATH=cache.json        # optional: where the last good data copy is saved
+   OFFLINE=0                    # optional: 1 = answer only from the saved copy, never contact BannerNews
+   GITHUB_TOKEN=                # optional: raises the GitHub API limit from 60 to 5,000 calls an hour
    BUILDS_DIR=builds            # optional: path to local build image overrides
    ```
 
@@ -41,4 +49,15 @@ Game data is synced live from the community-maintained bannernews repository on 
 
 ## Data source
 
-All game data is fetched from the [bannernews/langrisser](https://github.com/bannernews/langrisser) repository. The bot checks for upstream commits every 4 hours and reloads automatically. If `ANNOUNCE_CHANNEL_ID` is set, new heroes are announced in that channel when detected.
+All game data is fetched from the [bannernews/langrisser](https://github.com/bannernews/langrisser) repository and the [BannerNews site](https://bannernews.github.io/langrisser/index_en.html). The bot checks every 4 hours for upstream commits that change data files and reloads automatically. If `ANNOUNCE_CHANNEL_ID` is set, new heroes are announced in that channel when detected.
+
+Each good load is saved to `CACHE_PATH`. If the site is unreachable when the bot starts, it answers from that copy and retries every 10 minutes until a fresh load succeeds. With `OFFLINE=1` the bot runs only from that copy and makes no BannerNews or GitHub calls; images are still loaded from the BannerNews site by Discord. After each reload the bot runs a data health check (untranslated names, missing builds, leftover HTML, new upstream files); if `ADMIN_CHANNEL_ID` is set, changes in the result are posted there.
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest tests
+```
+
+The tests run against live BannerNews data. A GitHub Action runs them on every push and once a day, so upstream format changes show up as a failed run.
