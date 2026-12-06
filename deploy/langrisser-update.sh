@@ -14,6 +14,7 @@ if echo "$changed" | grep -qx 'requirements.txt'; then
   venv/bin/pip install -q -r requirements.txt
 fi
 if echo "$changed" | grep -qE '\.py$|^requirements\.txt$'; then
-  sudo systemctl restart langrisser-bot
+  # Same user as the bot; Restart=always brings it back on the new code (no sudo needed).
+  kill "$(systemctl show -p MainPID --value langrisser-bot)"
   echo "Restarted langrisser-bot"
 fi
