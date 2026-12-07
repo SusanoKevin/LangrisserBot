@@ -260,7 +260,7 @@ def test_chibi_list_survives_github_api_failure(tmp_path, monkeypatch):
     ("rapier", "Neo-Imperial Warcleaver"),
     ("roland", "Clandestine Dawn"),           # BannerNews: "Clanderstine Dawn"
     ("lucretia", "Coronet of Redemption"),    # BannerNews: "Coronet of redempton"
-    ("wandering dualist", "Duelist's Garb"),  # hero spelled "Wandering Duelist" in game
+    ("wandering duelist", "Duelist's Garb"),
 ])
 def test_game_item_names_win(hero, item):
     data.load_all()
@@ -277,3 +277,13 @@ def test_every_game_hero_matches_a_bannernews_hero():
 def test_heroes_without_a_game_name_keep_the_placeholder():
     data.load_all()
     assert data.BUILDS["laird"]["item_name"].startswith("Unnamed")
+
+
+def test_hero_names_use_the_game_spelling():
+    data.load_all()
+    for wrong, right in (("serene", "Serena"), ("wandering dualist", "Wandering Duelist")):
+        assert wrong not in data.HEROES and wrong not in data.BUILDS
+        assert data.HEROES[right.lower()]["name"] == right
+        assert data.BUILDS[right.lower()]["name"] == right
+    assert data.BUILDS["serena"]["item_name"] == "Dawnguard"
+    assert "Serene" not in data.HERO_NAMES

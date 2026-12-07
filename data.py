@@ -219,8 +219,8 @@ def _clean_html(s: str) -> str:
 # Exclusive item names read from the game client (tools/extract_game_names.py).
 # They win over BannerNews, which uses placeholders and has typos.
 _GAME_NAMES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game_item_names.json")
-# Heroes BannerNews spells differently from the game
-_GAME_HERO_ALIASES = {"serena": "serene", "wandering duelist": "wandering dualist"}
+# BannerNews misspells these heroes; use the game's spelling
+_HERO_NAME_FIXES = {"serene": "Serena", "wandering dualist": "Wandering Duelist"}
 
 
 def _game_hero_key(name: str) -> str:
@@ -240,8 +240,7 @@ def _load_game_item_names() -> dict[str, str]:
     for hero, item in raw.items():
         if hero.startswith("_"):
             continue
-        key = _game_hero_key(hero)
-        names[_GAME_HERO_ALIASES.get(key, key)] = item
+        names[_game_hero_key(hero)] = item
     return names
 
 
@@ -269,6 +268,7 @@ def load_heroes() -> None:
     for row in rows[1:]:
         if not (name_en := _latinize(row[1].strip())):
             continue
+        name_en = _HERO_NAME_FIXES.get(name_en.lower(), name_en)
         name_ru = row[0].strip()
         factions, faction_codes, gender = _parse_factions(row[2])
         heroes[name_en.lower()] = {
