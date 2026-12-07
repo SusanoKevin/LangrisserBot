@@ -53,6 +53,15 @@ All game data is fetched from the [bannernews/langrisser](https://github.com/ban
 
 Each good load is saved to `CACHE_PATH`. If the site is unreachable when the bot starts, it answers from that copy and retries every 10 minutes until a fresh load succeeds. With `OFFLINE=1` the bot runs only from that copy and makes no BannerNews or GitHub calls; images are still loaded from the BannerNews site by Discord. After each reload the bot runs a data health check (untranslated names, missing builds, leftover HTML, new upstream files); if `ADMIN_CHANNEL_ID` is set, changes in the result are posted there.
 
+Exclusive item names come from `game_item_names.json`, read from the game's own English data, because BannerNews shows a placeholder ("Global - dd.mm.yyyy") until it lists a name and has some typos. To refresh it after a game update, on a Mac with the game installed:
+
+```bash
+pip install -r tools/requirements.txt
+python tools/extract_game_names.py   # defaults to /Applications/LANGRISSER.app
+```
+
+Then commit the updated `game_item_names.json`. The file can also be edited by hand; heroes not in it keep the BannerNews name.
+
 ## Tests
 
 ```bash

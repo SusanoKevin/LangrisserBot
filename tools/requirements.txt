@@ -1,0 +1,2 @@
+# Only for tools/extract_game_names.py, run on a Mac with the game installed
+UnityPy>=1.25

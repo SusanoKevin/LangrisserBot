@@ -216,6 +216,35 @@ def _clean_html(s: str) -> str:
     return _MIXED_WORD.sub(lambda m: _latinize(m.group()), s)
 
 
+# Exclusive item names read from the game client (tools/extract_game_names.py).
+# They win over BannerNews, which uses placeholders and has typos.
+_GAME_NAMES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game_item_names.json")
+# Heroes BannerNews spells differently from the game
+_GAME_HERO_ALIASES = {"serena": "serene", "wandering duelist": "wandering dualist"}
+
+
+def _game_hero_key(name: str) -> str:
+    """BannerNews mixes "&" and "and" in hero names; compare them the same way."""
+    return name.lower().replace(" & ", " and ")
+
+
+def _load_game_item_names() -> dict[str, str]:
+    """{BannerNews hero key: exclusive item name}; empty if the file is missing."""
+    try:
+        with open(_GAME_NAMES_PATH, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError) as e:
+        logger.warning(f"Could not read game item names: {e}")
+        return {}
+    names = {}
+    for hero, item in raw.items():
+        if hero.startswith("_"):
+            continue
+        key = _game_hero_key(hero)
+        names[_GAME_HERO_ALIASES.get(key, key)] = item
+    return names
+
+
 def _item_name(s: str) -> str:
     """The site uses "Global - dd.mm.yyyy" as a placeholder until an item's name is listed."""
     m = re.fullmatch(r"Global\s*-\s*(\d{2}\.\d{2}\.\d{4})", s)
@@ -456,6 +485,7 @@ def load_builds() -> None:
     builds: dict[str, dict] = {}
     skills: dict[str, list[dict]] = {}
     chibi: dict[str, str] = {}
+    game_names = _load_game_item_names()
     # Brightsummoner (ChrisLLR) has its own page and data file, same layout as en_data.js
     for f in ("en_data.js", "dataTableChrisLLR_en.js"):
         js = _fetch(f)
@@ -463,6 +493,7 @@ def load_builds() -> None:
         exclusive = {}
         for row in rows:
             entry = _build_entry(row)
+            entry["item_name"] = game_names.get(_game_hero_key(entry["name"]), entry["item_name"])
             builds[entry["name"].lower()] = entry
             item = entry["item_name"]
             exclusive[_field(row, 0).lower()] = (

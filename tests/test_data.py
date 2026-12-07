@@ -75,7 +75,7 @@ def test_descriptions_have_no_html():
 
 
 def test_placeholder_item_name_shows_release_date():
-    assert data.BUILDS["ilia"]["item_name"] == "Unnamed (global release Oct 8, 2026)"
+    assert data.BUILDS["laird"]["item_name"] == "Unnamed (global release Feb 25, 2027)"
     assert not [b["name"] for b in data.BUILDS.values() if b["item_name"].startswith("Global")]
 
 
@@ -250,3 +250,30 @@ def test_chibi_list_survives_github_api_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "_CHIBI_PATH", {})  # fresh process
     assert data.load_all()
     assert data._CHIBI_PATH == {"эрза": "Эрза/Chibi/0.png"}
+
+
+# --- exclusive item names read from the game client -----------------------
+
+@pytest.mark.parametrize("hero,item", [
+    ("ilia", "Hierophant's Diadem"),          # BannerNews: "Global - 08.10.2026"
+    ("abishai", "Idol's Shackles"),
+    ("rapier", "Neo-Imperial Warcleaver"),
+    ("roland", "Clandestine Dawn"),           # BannerNews: "Clanderstine Dawn"
+    ("lucretia", "Coronet of Redemption"),    # BannerNews: "Coronet of redempton"
+    ("wandering dualist", "Duelist's Garb"),  # hero spelled "Wandering Duelist" in game
+])
+def test_game_item_names_win(hero, item):
+    data.load_all()
+    assert data.BUILDS[hero]["item_name"] == item
+
+
+def test_every_game_hero_matches_a_bannernews_hero():
+    data.load_all()
+    names = data._load_game_item_names()
+    assert len(names) > 150
+    assert sorted(set(names) - {data._game_hero_key(k) for k in data.BUILDS}) == []
+
+
+def test_heroes_without_a_game_name_keep_the_placeholder():
+    data.load_all()
+    assert data.BUILDS["laird"]["item_name"].startswith("Unnamed")
