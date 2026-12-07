@@ -3,6 +3,7 @@ import io
 import logging
 import os
 import difflib
+import unicodedata
 
 import discord
 from discord import app_commands
@@ -130,14 +131,19 @@ async def _faction_ac(interaction: discord.Interaction, current: str) -> list[ap
     return [app_commands.Choice(name=f, value=f) for f in sorted(seen)][:25]
 
 
+def _fold(s: str) -> str:
+    """Lowercase without accents, so "mjolnir" finds "Mjölnir"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
+
+
 def _name_choices(names: list[str], current: str) -> list[app_commands.Choice[str]]:
     """Up to 25 names, best match first: exact, starts with, contains, then close typos."""
-    q = current.lower().strip()
+    q = _fold(current.strip())
     if not q:
         return [app_commands.Choice(name=n, value=n) for n in names[:25]]
     ranked = []
     for n in names:
-        low = n.lower()
+        low = _fold(n)
         tier = 0 if low == q else 1 if low.startswith(q) else 2 if q in low else 3
         ratio = difflib.SequenceMatcher(None, q, low).ratio()
         if tier < 3 or ratio > 0.45:

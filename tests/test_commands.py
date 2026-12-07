@@ -115,6 +115,8 @@ def test_autocomplete_is_fast_and_capped(ac):
     ("_hero_ac", "leonhart", "Leonhardt"),
     ("_item_ac", "dragonslayer gram", "Dragonslayer Gram"),
     ("_enchant_ac", "fullmoon", "Full Moon"),
+    ("_item_ac", "bathory", "Báthory, the Seductress"),   # accents are optional
+    ("_item_ac", "mjolnir", "Mjölnir"),
 ])
 def test_autocomplete_puts_the_best_match_first(ac, typed, best):
     choices = asyncio.run(getattr(bot, ac)(None, typed))

@@ -287,3 +287,48 @@ def test_hero_names_use_the_game_spelling():
         assert data.BUILDS[right.lower()]["name"] == right
     assert data.BUILDS["serena"]["item_name"] == "Dawnguard"
     assert "Serene" not in data.HERO_NAMES
+
+
+# --- names checked against the game client (game_name_fixes.json) ---------
+
+@pytest.mark.parametrize("table,wrong,right", [
+    ("SOLDIERS", "godlen knight", "Golden Knight"),
+    ("SOLDIERS", "fang subjugator", "Fang Subjugator"),
+    ("SOLDIERS", "cyclope", "Cyclops"),
+    ("ITEMS", "mjolnir", "Mjölnir"),
+    ("ITEMS", "utlimate ear muffs", "Ultimate Ear Muffs"),
+    ("ITEMS", "demon hunter`s hat", "Demon Hunter's Hat"),
+])
+def test_soldier_and_item_names_use_the_game_spelling(table, wrong, right):
+    data.load_all()
+    table = getattr(data, table)
+    assert table[right.lower()]["name"] == right
+    assert wrong == right.lower() or wrong not in table   # case-only fixes keep the same key
+
+
+def test_sp_soldiers_keep_their_suffix_after_a_fix():
+    data.load_all()
+    sp = [s["name"] for s in data.SOLDIERS.values() if s["name"].endswith(" SP")]
+    assert sp and not any(n.lower().startswith(("godlen", "cyclope ")) for n in sp)
+
+
+def test_skill_and_talent_names_use_the_game_spelling():
+    data.load_all()
+    shown = {s["name"] for lst in data.SKILLS.values() for s in lst}
+    shown |= {b["talent_name"] for b in data.BUILDS.values()}
+    assert "Summon skelet" not in shown and "Summon Skeleton" in shown
+    assert "Spirit gun" not in shown and "Spirit Gun" in shown
+
+
+def test_recommended_gear_uses_fixed_item_names():
+    data.load_all()
+    rec = [i for b in data.BUILDS.values() for k in ("weapon", "armor", "helmet", "accessory")
+           for i in (b.get("rec") or {}).get(k, [])]
+    assert rec and not any(n in ("Mjolnir", "Utlimate Ear Muffs") for n in rec)
+
+
+def test_faction_names_match_the_game():
+    assert set(data.FACTION_MAP.values()) == {
+        "Dark Reincarnation", "Empire's Honor", "Heroes of Time", "Langrisser Re:Incarnation Tensei",
+        "Legion of Glory", "Meteor Strike", "Mythical Realm", "Origins of Light", "Princess Alliance",
+        "Protagonists", "Strategic Masters", "Yeless Legends"}

@@ -62,6 +62,14 @@ python tools/extract_game_names.py   # defaults to /Applications/LANGRISSER.app
 
 Then commit the updated `game_item_names.json`. The file can also be edited by hand; heroes not in it keep the BannerNews name.
 
+Hero, soldier, item and skill names are also checked against the game. `game_name_fixes.json` maps BannerNews spellings to the game's (for example "Godlen Knight" to "Golden Knight", "Mjolnir" to "Mjölnir"), and the bot applies it when it loads data. Only certain matches go in: equal apart from case, punctuation or accents; the same exclusive item for heroes; a one- or two-letter typo for soldiers and items; a close name with a matching description for skills; or a pair checked by hand in the tool's `REVIEWED` list. To refresh it after a game update:
+
+```bash
+python tools/cross_check_game.py
+```
+
+It prints each fix and the names it could not match, which stay as BannerNews has them. Review the output, then commit `game_name_fixes.json`.
+
 ## Tests
 
 ```bash

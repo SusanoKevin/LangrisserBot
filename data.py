@@ -37,11 +37,11 @@ FACTION_MAP = {
     "ИС":   "Origins of Light",
     "МС":   "Strategic Masters",
     "ТР":   "Dark Reincarnation",
-    "ГГ":   "Protagonist",
-    "ГЙ":   "Yless Legends",
-    "МУ":   "Meteor",
-    "ТАИР": "Mythical Realms",
-    "РЕ":   "Langrisser Re:incarnation Tensei",
+    "ГГ":   "Protagonists",
+    "ГЙ":   "Yeless Legends",
+    "МУ":   "Meteor Strike",
+    "ТАИР": "Mythical Realm",
+    "РЕ":   "Langrisser Re:Incarnation Tensei",
     "ГВ":   "Heroes of Time",
 }
 
@@ -219,8 +219,31 @@ def _clean_html(s: str) -> str:
 # Exclusive item names read from the game client (tools/extract_game_names.py).
 # They win over BannerNews, which uses placeholders and has typos.
 _GAME_NAMES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game_item_names.json")
-# BannerNews misspells these heroes; use the game's spelling
-_HERO_NAME_FIXES = {"serene": "Serena", "wandering dualist": "Wandering Duelist"}
+# BannerNews names that differ from the game's (tools/cross_check_game.py):
+# {"heroes" | "soldiers" | "items" | "skills": {BannerNews name, lowercase: game name}}
+_GAME_FIXES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game_name_fixes.json")
+
+
+def _load_game_fixes() -> dict[str, dict[str, str]]:
+    try:
+        with open(_GAME_FIXES_PATH, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError) as e:
+        logger.warning(f"Could not read game name fixes: {e}")
+        return {}
+    return {k: v for k, v in raw.items() if not k.startswith("_") and isinstance(v, dict)}
+
+
+_GAME_FIXES = _load_game_fixes()
+
+
+def _game_fix(category: str, name: str) -> str:
+    """The game's spelling of a BannerNews name; SP soldiers keep their " SP"."""
+    fixes = _GAME_FIXES.get(category, {})
+    if category == "soldiers" and name.endswith(" SP"):
+        base = name.removesuffix(" SP")
+        return fixes.get(base.lower(), base) + " SP"
+    return fixes.get(name.lower(), name)
 
 
 def _game_hero_key(name: str) -> str:
@@ -268,7 +291,7 @@ def load_heroes() -> None:
     for row in rows[1:]:
         if not (name_en := _latinize(row[1].strip())):
             continue
-        name_en = _HERO_NAME_FIXES.get(name_en.lower(), name_en)
+        name_en = _game_fix("heroes", name_en)
         name_ru = row[0].strip()
         factions, faction_codes, gender = _parse_factions(row[2])
         heroes[name_en.lower()] = {
@@ -314,7 +337,7 @@ def load_soldiers() -> None:
             for row in _extract_array(_fetch(f), "soldDat")[1:]]
     soldiers, ru_en = {}, {}
     for row in rows:
-        if not (name_en := row[1].strip()):
+        if not (name_en := _game_fix("soldiers", row[1].strip())):
             continue
         name_ru = row[0].strip()
         ru_en[name_ru.lower()] = name_en
@@ -340,7 +363,7 @@ def load_items() -> None:
     global ITEMS, _ITEM_RU_EN
     items, ru_en = {}, {}
     for row in _extract_array(_fetch("itemDat_en.js"), "itemDat")[1:]:
-        if not (name_en := _field(row, 1)):
+        if not (name_en := _game_fix("items", _field(row, 1))):
             continue
         ru_en[_field(row, 0).lower()] = name_en
         items[name_en.lower()] = {
@@ -400,7 +423,7 @@ def load_enchants() -> None:
 def _build_entry(row: list) -> dict:
     return {
         "name":           _RU_TO_EN.get(_field(row, 0).lower(), _field(row, 0)),
-        "talent_name":    _field(row, 6),
+        "talent_name":    _game_fix("skills", _field(row, 6)),
         "talent_desc":    _clean_html(_field(row, 7)),
         "item_name":      _item_name(_field(row, 8)),
         "item_stats":     ", ".join(
@@ -468,7 +491,7 @@ def _parse_skills(rows: list, types: list[str]) -> dict[str, list[dict]]:
             continue
         t = _field(row, 3)
         current.append({
-            "name":  _field(row, 0),
+            "name":  _game_fix("skills", _field(row, 0)),
             "cost":  _field(row, 2),
             "type":  types[int(t)] if t.isdigit() and int(t) < len(types) else t,
             "range": _field(row, 4),
