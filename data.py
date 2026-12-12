@@ -17,7 +17,6 @@ _BASE_URL          = "https://raw.githubusercontent.com/bannernews/langrisser/ma
 _GITHUB_API        = "https://api.github.com/repos/bannernews/langrisser/commits"
 _GITHUB_TREE       = "https://api.github.com/repos/bannernews/langrisser/git/trees/HEAD?recursive=1"
 _ENCHANT_ICON_BASE = "https://bannernews.github.io/langrisser/images/chants/"
-_CLASS_ICON_BASE   = "https://bannernews.github.io/langrisser/images/classes/"
 _SITE              = "https://bannernews.github.io/langrisser/"
 _CACHE_PATH        = os.getenv("CACHE_PATH", "cache.json")
 # OFFLINE=1: serve only the saved copy at CACHE_PATH and never contact BannerNews or GitHub
@@ -188,8 +187,7 @@ def _item_name(s: str) -> str:
 # Loaders
 # ---------------------------------------------------------------------------
 
-def load_heroes() -> None:
-    global HEROES, HERO_NAMES
+def load_heroes() -> dict:
     rows = _extract_array(_fetch("heroesDat_en.js"), "heroesDat")
     heroes = {}
     for row in rows[1:]:
@@ -209,12 +207,11 @@ def load_heroes() -> None:
             "chibi":    "",
             **bannernews.hero_images(row[0].strip()),
         }
-    HEROES, HERO_NAMES = heroes, sorted(h["name"] for h in heroes.values())
-    logger.info(f"Loaded {len(HEROES)} heroes")
+    logger.info(f"Loaded {len(heroes)} heroes")
+    return {"HEROES": heroes, "HERO_NAMES": sorted(h["name"] for h in heroes.values())}
 
 
-def load_bonds() -> None:
-    global BONDS
+def load_bonds() -> dict:
     # Bond partner fields can hold comma-separated lists
     partners = lambda s: ", ".join(_names.heroes_in(s)) or None
     rows = _extract_array(_fetch("bondDat_en.js"), "bondDat")
@@ -229,12 +226,11 @@ def load_bonds() -> None:
             "needed_for_def": _names.heroes_in(row[3]),
             "needed_for_atk": _names.heroes_in(row[4]),
         }
-    BONDS = bonds
-    logger.info(f"Loaded {len(BONDS)} bond entries")
+    logger.info(f"Loaded {len(bonds)} bond entries")
+    return {"BONDS": bonds}
 
 
-def load_soldiers() -> None:
-    global SOLDIERS
+def load_soldiers() -> dict:
     # SP soldiers live in their own file with the same columns
     rows = [row for f in ("soldDat_en.js", "soldDat_sp_en.js")
             for row in _extract_array(_fetch(f), "soldDat")[1:]]
@@ -251,18 +247,17 @@ def load_soldiers() -> None:
             "mdef":        row[5],
             "mobility":    row[6],
             "range":       row[7],
-            "desc":        bannernews.english_text(row[9]),
+            "desc":        _clean_html(row[9]),
             "troop_class": row[10],
             "heroes":      _names.heroes_in(row[11]),
             "move_type":   _names.move_type(_field(row, 12)),
             "icon":        bannernews.soldier_icon(row[0]),
         }
-    SOLDIERS = soldiers
-    logger.info(f"Loaded {len(SOLDIERS)} soldiers")
+    logger.info(f"Loaded {len(soldiers)} soldiers")
+    return {"SOLDIERS": soldiers}
 
 
-def load_items() -> None:
-    global ITEMS
+def load_items() -> dict:
     items = {}
     for row in _extract_array(_fetch("itemDat_en.js"), "itemDat")[1:]:
         if not (name_en := _game_fix("items", _field(row, 1))):
@@ -279,8 +274,8 @@ def load_items() -> None:
             "desc":    _clean_html(_field(row, 10)),
             "icon":    bannernews.item_icon(_field(row, 0)),
         }
-    ITEMS = items
-    logger.info(f"Loaded {len(ITEMS)} items")
+    logger.info(f"Loaded {len(items)} items")
+    return {"ITEMS": items}
 
 
 _ENCHANT_RE = re.compile(
@@ -290,10 +285,9 @@ _ENCHANT_RE = re.compile(
 )
 
 
-def load_enchants() -> None:
+def load_enchants() -> dict:
     """Enchantments only exist as HTML pages. Builds name them in Russian, so the
     Russian page is read only to pair each name with the English one by icon file."""
-    global ENCHANTS
     ru_by_icon = {icon: name for icon, name, *_ in _ENCHANT_RE.findall(_fetch_url(_SITE + "chants.html"))}
     enchants = {}
     for icon, name, two, four in _ENCHANT_RE.findall(_fetch_url(_SITE + "chants_en.html")):
@@ -308,8 +302,8 @@ def load_enchants() -> None:
             _names.add_enchant(ru_by_icon[icon], name)
     if not enchants:
         raise ValueError("No enchantments found in chants_en.html")
-    ENCHANTS = enchants
-    logger.info(f"Loaded {len(ENCHANTS)} enchantments")
+    logger.info(f"Loaded {len(enchants)} enchantments")
+    return {"ENCHANTS": enchants}
 
 
 def _build_entry(name_en: str, row: list) -> dict:
@@ -381,9 +375,8 @@ def _parse_skills(rows: list, types: list[str]) -> dict[str, list[dict]]:
     return {k: v for k, v in skills.items() if v}
 
 
-def load_builds() -> None:
+def load_builds() -> dict:
     """en_data.js holds builds, recommended builds, skills and class stats; read it once."""
-    global BUILDS, SKILLS
     builds: dict[str, dict] = {}
     skills: dict[str, list[dict]] = {}
     game_names = _load_game_item_names()
@@ -406,8 +399,8 @@ def load_builds() -> None:
         skills.update(_parse_skills(_extract_array(js, "persSkills"), _skill_types(js)))
         for row in _extract_array(js, "classStats")[1:]:
             _names.add_chibi_letter(_field(row, 0), _field(row, 14))
-    BUILDS, SKILLS = builds, skills
-    logger.info(f"Loaded {len(BUILDS)} build entries, {len(SKILLS)} skill lists")
+    logger.info(f"Loaded {len(builds)} build entries, {len(skills)} skill lists")
+    return {"BUILDS": builds, "SKILLS": skills}
 
 
 def _repo_files() -> list[str]:
@@ -417,7 +410,7 @@ def _repo_files() -> list[str]:
     return [e["path"] for e in tree.get("tree", [])]
 
 
-def _attach_chibis(previous: dict[str, str]) -> None:
+def _attach_chibis(heroes: dict[str, dict], previous: dict[str, str]) -> None:
     """Link only chibi files that exist, from the repo file list; heroes without
     one get their portrait. If GitHub is unavailable, keep the last known links."""
     try:
@@ -425,7 +418,7 @@ def _attach_chibis(previous: dict[str, str]) -> None:
     except Exception as e:
         logger.warning(f"Could not list chibi images: {e}")
         found = None
-    for key, hero in HEROES.items():
+    for key, hero in heroes.items():
         if found is not None:
             hero["chibi"] = found.get(key) or hero.get("portrait", "")
         else:
@@ -470,15 +463,17 @@ def _known_chibis() -> dict[str, str]:
 def load_all() -> bool:
     """Load everything. Returns True only if every loader succeeded.
 
-    A full success is saved to disk; after a failure, any data still missing is
-    restored from that cache so the bot keeps answering while the site is down.
+    Tables go live together, only after every loader succeeded, so a command
+    never sees half a reload. A full success is saved to disk. After a failure
+    the bot keeps the data it has; with none in memory it restores the saved
+    copy, or, without one, uses whatever did load.
     """
     global _load_ok, _names
     if _OFFLINE:
         _load_ok = _load_cache()
         return _load_ok
-    previous_chibis = _known_chibis()
     _names = Names()
+    fresh: dict = {}
     ok = True
     # Order matters: later loaders translate with names the earlier ones add
     for name, fn in [
@@ -490,15 +485,18 @@ def load_all() -> bool:
         ("builds",   load_builds),
     ]:
         try:
-            fn()
+            fresh.update(fn())
         except Exception as e:
             logger.error(f"Failed to load {name}: {e}")
             ok = False
-    _attach_chibis(previous_chibis)
     if ok:
+        _attach_chibis(fresh["HEROES"], _known_chibis())
+        globals().update(fresh)
         _save_cache()
-    elif not all((HEROES, BONDS, SOLDIERS, BUILDS)):
-        _load_cache()
+    elif not all((HEROES, BONDS, SOLDIERS, BUILDS)) and not _load_cache():
+        if "HEROES" in fresh:
+            _attach_chibis(fresh["HEROES"], {})
+        globals().update(fresh)
     _load_ok = ok
     return ok
 
@@ -517,7 +515,7 @@ def check_for_updates() -> tuple[bool, list[str]]:
     Reload when upstream data changed, or when the last load failed. The first
     call after a good load only records the commit. The commit is recorded only
     after a reload succeeds, so a failed reload is retried on the next call.
-    Returns (reloaded, new hero names).
+    Returns (reloaded, new hero names and "<name> SP" for new SP versions).
     """
     global _last_commit_sha
     if _OFFLINE:
@@ -526,20 +524,28 @@ def check_for_updates() -> tuple[bool, list[str]]:
     if _load_ok and (sha == _last_commit_sha or not _last_commit_sha):
         _last_commit_sha = sha
         return False, []
-    old_names = set(HERO_NAMES)
+    ids = lambda heroes: {h.get(f) for h in heroes for f in ("name", "portrait")} - {None, ""}
+    old = ids(HEROES.values())
+    old_sp = ids(h for h in HEROES.values() if h.get("sp"))
     if not load_all():
         return False, []
     _last_commit_sha = sha
-    return True, [n for n in HERO_NAMES if old_names and n not in old_names]
+    if not old:
+        return True, []
+    # A renamed hero keeps their portrait, so a hero is new only if both name and portrait are.
+    # An SP version is a flag on the hero's existing entry; announce it as "<name> SP".
+    news = []
+    for h in sorted(HEROES.values(), key=lambda h: h["name"]):
+        if h["name"] not in old and h["portrait"] not in old:
+            news.append(h["name"])
+        elif h["sp"] and h["name"] not in old_sp and h["portrait"] not in old_sp:
+            news.append(f"{h['name']} SP")
+    return True, news
 
 
 # ---------------------------------------------------------------------------
 # URL helpers
 # ---------------------------------------------------------------------------
-
-def get_class_icon_url(troop_class: str) -> str:
-    return (_CLASS_ICON_BASE + troop_class.lower() + ".png") if troop_class else ""
-
 
 def get_faction_icon_url(faction: str) -> str:
     return bannernews.faction_icon(faction)

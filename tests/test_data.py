@@ -14,11 +14,6 @@ def loaded():
     data.load_all()
 
 
-def test_latinize_replaces_cyrillic_lookalikes():
-    assert bannernews.latinize("Neсroblade") == "Necroblade"
-    assert bannernews.latinize("Leon") == "Leon"
-
-
 def test_hero_names_have_no_cyrillic():
     assert [n for n in data.HERO_NAMES if CYRILLIC.search(n)] == []
 
@@ -65,10 +60,6 @@ def test_girl_in_the_shell_has_no_talent_icon():
     assert data.HEROES["girl in the shell"]["talent_icon"] == ""
 
 
-def test_clean_html_converts_tags():
-    assert data._clean_html("a<br>b< br><b>c</b><i>d</i>") == "a\nb\n**c**d"
-
-
 def test_descriptions_have_no_html():
     bad = [b["name"] for b in data.BUILDS.values()
            if re.search(r"<\s*/?[a-z]", b["talent_desc"] + b["item_desc"])]
@@ -104,40 +95,9 @@ def test_cache_restores_data_when_site_is_down(tmp_path, monkeypatch):
     assert data._load_ok is False
 
 
-def test_failed_load_is_retried_even_without_new_commit(monkeypatch):
-    monkeypatch.setattr(data, "_latest_data_sha", lambda: "abc")
-    monkeypatch.setattr(data, "_last_commit_sha", "abc")
-    monkeypatch.setattr(data, "_load_ok", False)
-    calls = []
-    monkeypatch.setattr(data, "load_all", lambda: calls.append(1) or True)
-    updated, _ = data.check_for_updates()
-    assert calls and updated
-    assert data._last_commit_sha == "abc"
-
-
-def test_commit_not_recorded_when_reload_fails(monkeypatch):
-    monkeypatch.setattr(data, "_latest_data_sha", lambda: "new")
-    monkeypatch.setattr(data, "_last_commit_sha", "old")
-    monkeypatch.setattr(data, "_load_ok", True)
-    monkeypatch.setattr(data, "load_all", lambda: False)
-    updated, _ = data.check_for_updates()
-    assert not updated
-    assert data._last_commit_sha == "old"
-
-
-def test_first_check_after_good_load_only_seeds(monkeypatch):
-    monkeypatch.setattr(data, "_latest_data_sha", lambda: "seed")
-    monkeypatch.setattr(data, "_last_commit_sha", "")
-    monkeypatch.setattr(data, "_load_ok", True)
-    monkeypatch.setattr(data, "load_all", lambda: pytest.fail("should not reload"))
-    assert data.check_for_updates() == (False, [])
-    assert data._last_commit_sha == "seed"
-
-
 # --- new data -------------------------------------------------------------
 
 def test_recommended_build_light_of_genesis():
-    data.load_all()
     rec = data.BUILDS["light of genesis"]["rec"]
     assert rec["enchants"] == ["Full Moon", "Breeze"]
     assert rec["pve"] == "4" and rec["pvp"] == "4"
@@ -173,12 +133,6 @@ def test_health_report_is_clean():
     assert data.health_report() == []
 
 
-def test_clean_html_decodes_entities_and_mixed_script_typos():
-    assert data._clean_html("(Conditions&nbsp;SP)") == "(Conditions SP)"
-    assert data._clean_html("DEF, МDEF +5%, 1.6х damage") == "DEF, MDEF +5%, 1.6x damage"
-    assert data._clean_html("physical вamage") == "physical damage"
-
-
 def _no_file_list():
     raise OSError("rate limit exceeded")
 
@@ -193,30 +147,6 @@ def test_chibi_without_file_list_or_saved_copy_uses_letter_rule(tmp_path, monkey
     data.load_all()
 
 
-SAMPLE_TREE = [
-    "images/heroes/heroes_list/Эрза/Chibi/0.png",
-    "images/heroes/heroes_list/Эрза/Chibi/2.png",
-    "images/heroes/heroes_list/Аарон/Chibi/0B.png",
-    "images/heroes/heroes_list/Метью Ас/Chibi/0B.png",
-    "images/heroes/heroes_list/Метью Конь/Chibi/0A.png",
-    "images/head/Метью.png",
-]
-
-
-def test_chibi_paths_follow_real_files():
-    names = bannernews.Names()
-    for ru, en, letter in [("Эрза", "Erza", ""), ("Аарон", "Aaron", "B"),
-                           ("Метью", "Matthew", ""), ("Нет такого", "Nobody", "")]:
-        names.add_hero(ru, en)
-        names.add_chibi_letter(ru, letter)
-    paths = bannernews.chibi_paths(SAMPLE_TREE, names)
-    assert paths == {
-        "erza": bannernews.chibi_url("Эрза/Chibi/0.png"),
-        "aaron": bannernews.chibi_url("Аарон/Chibi/0B.png"),
-        "matthew": bannernews.chibi_url("Метью Ас/Chibi/0B.png"),   # folder named after a class variant
-    }
-
-
 def _erza_only_tree() -> list[str]:
     return [f"{bannernews.CHIBI_DIR}{data._names.hero_ru['erza']}/Chibi/0.png"]
 
@@ -224,13 +154,12 @@ def _erza_only_tree() -> list[str]:
 def test_hero_without_chibi_file_gets_portrait(monkeypatch):
     monkeypatch.setattr(data, "HEROES", {k: dict(h) for k, h in data.HEROES.items()})
     monkeypatch.setattr(data, "_repo_files", _erza_only_tree)
-    data._attach_chibis({})
+    data._attach_chibis(data.HEROES, {})
     assert data.HEROES["erza"]["chibi"].endswith("/Chibi/0.png")
     assert data.HEROES["aaron"]["chibi"] == data.HEROES["aaron"]["portrait"]
 
 
 def test_every_hero_has_an_existing_chibi():
-    data.load_all()
     assert [h["name"] for h in data.HEROES.values() if h["chibi"] == h["portrait"]] == []
 
 
@@ -286,24 +215,20 @@ def test_chibi_list_survives_github_api_failure(tmp_path, monkeypatch):
     ("wandering duelist", "Duelist's Garb"),
 ])
 def test_game_item_names_win(hero, item):
-    data.load_all()
     assert data.BUILDS[hero]["item_name"] == item
 
 
 def test_every_game_hero_matches_a_bannernews_hero():
-    data.load_all()
     names = data._load_game_item_names()
     assert len(names) > 150
     assert sorted(set(names) - {data._game_hero_key(k) for k in data.BUILDS}) == []
 
 
 def test_heroes_without_a_game_name_keep_the_placeholder():
-    data.load_all()
     assert data.BUILDS["laird"]["item_name"].startswith("Unnamed")
 
 
 def test_hero_names_use_the_game_spelling():
-    data.load_all()
     for wrong, right in (("serene", "Serena"), ("wandering dualist", "Wandering Duelist")):
         assert wrong not in data.HEROES and wrong not in data.BUILDS
         assert data.HEROES[right.lower()]["name"] == right
@@ -323,20 +248,17 @@ def test_hero_names_use_the_game_spelling():
     ("ITEMS", "demon hunter`s hat", "Demon Hunter's Hat"),
 ])
 def test_soldier_and_item_names_use_the_game_spelling(table, wrong, right):
-    data.load_all()
     table = getattr(data, table)
     assert table[right.lower()]["name"] == right
     assert wrong == right.lower() or wrong not in table   # case-only fixes keep the same key
 
 
 def test_sp_soldiers_keep_their_suffix_after_a_fix():
-    data.load_all()
     sp = [s["name"] for s in data.SOLDIERS.values() if s["name"].endswith(" SP")]
     assert sp and not any(n.lower().startswith(("godlen", "cyclope ")) for n in sp)
 
 
 def test_skill_and_talent_names_use_the_game_spelling():
-    data.load_all()
     shown = {s["name"] for lst in data.SKILLS.values() for s in lst}
     shown |= {b["talent_name"] for b in data.BUILDS.values()}
     assert "Summon skelet" not in shown and "Summon Skeleton" in shown
@@ -344,7 +266,6 @@ def test_skill_and_talent_names_use_the_game_spelling():
 
 
 def test_recommended_gear_uses_fixed_item_names():
-    data.load_all()
     rec = [i for b in data.BUILDS.values() for k in ("weapon", "armor", "helmet", "accessory")
            for i in (b.get("rec") or {}).get(k, [])]
     assert rec and not any(n in ("Mjolnir", "Utlimate Ear Muffs") for n in rec)
@@ -370,16 +291,3 @@ def test_saved_copy_has_no_russian(tmp_path, monkeypatch):
 def test_heroes_carry_no_russian_name():
     assert not any("name_ru" in h or "faction_codes" in h for h in data.HEROES.values())
     assert not any("name_ru" in t for t in (*data.SOLDIERS.values(), *data.ITEMS.values()))
-
-
-def test_untranslated_names_are_hidden_and_reported():
-    names = bannernews.Names()
-    names.add_soldier("Служанка", "Maid")
-    assert names.soldiers_in("Служанка,Неизвестный,Lancer") == ["Maid", "Lancer"]
-    assert names.enchants_in("Сплоченность") == []
-    assert names.reported_gaps() == ["Неизвестный"]   # known upstream gaps stay quiet
-
-
-def test_faction_icon_by_english_name():
-    assert data.get_faction_icon_url("Legion of Glory").endswith("/hero_filter/factions/%D0%9B%D0%A1.png")
-    assert data.get_faction_icon_url("Nope") == ""

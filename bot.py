@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import logging
 import os
 import difflib
@@ -353,7 +354,7 @@ def _skills_embed(hero: dict, skills: list[dict]) -> discord.Embed:
 
 
 def _soldier_embed(sold: dict) -> discord.Embed:
-    embed = discord.Embed(title=sold["name"], description=_clip(data._clean_html(sold.get("desc", "")), 2000),
+    embed = discord.Embed(title=sold["name"], description=_clip(sold.get("desc", ""), 2000),
                           color=0xB8860B)
     if icon := sold.get("icon"):
         embed.set_thumbnail(url=icon)
@@ -395,17 +396,32 @@ def _enchant_embed(ench: dict) -> discord.Embed:
 # Auto-refresh loop
 # ---------------------------------------------------------------------------
 
-_last_health: list[str] = []
+# The last report posted, kept next to the data cache so a restart doesn't repeat it
+_HEALTH_PATH = os.path.join(os.path.dirname(data._CACHE_PATH), "health_report.json")
+
+
+def _last_health() -> list[str]:
+    try:
+        with open(_HEALTH_PATH, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return []
+
+
+def _save_health(problems: list[str]) -> None:
+    try:
+        with open(_HEALTH_PATH, "w", encoding="utf-8") as fh:
+            json.dump(problems, fh)
+    except OSError as e:
+        logger.warning(f"Could not save health report: {e}")
 
 
 async def _report_health() -> None:
     """Log data problems, and post them to ADMIN_CHANNEL_ID when they change."""
-    global _last_health
-    loop = asyncio.get_event_loop()
-    problems = await loop.run_in_executor(None, data.health_report)
-    if problems == _last_health:
+    problems = await asyncio.to_thread(data.health_report)
+    if problems == _last_health():
         return
-    _last_health = problems
+    _save_health(problems)
     for p in problems:
         logger.warning(f"Data health: {p}")
     channel = client.get_channel(ADMIN_CHANNEL_ID) if ADMIN_CHANNEL_ID else None
@@ -426,9 +442,8 @@ def _set_refresh_interval() -> None:
 
 @tasks.loop(hours=REFRESH_HOURS)
 async def auto_refresh():
-    loop = asyncio.get_event_loop()
     try:
-        updated, new_heroes = await loop.run_in_executor(None, data.check_for_updates)
+        updated, new_heroes = await asyncio.to_thread(data.check_for_updates)
     except Exception as e:
         logger.error(f"Update check failed: {e}")
         updated, new_heroes = False, []
@@ -652,12 +667,10 @@ async def on_ready():
         return
     _started = True
     logger.info(f"Logged in as {client.user} — loading game data...")
-    loop = asyncio.get_event_loop()
-
-    await loop.run_in_executor(None, data.load_all)
+    await asyncio.to_thread(data.load_all)
 
     try:
-        await loop.run_in_executor(None, data.check_for_updates)
+        await asyncio.to_thread(data.check_for_updates)
     except Exception as e:
         logger.warning(f"Could not seed commit SHA: {e}")
 

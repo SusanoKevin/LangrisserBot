@@ -51,7 +51,7 @@ Game data is synced live from the community-maintained bannernews repository on 
 
 All game data is fetched from the [bannernews/langrisser](https://github.com/bannernews/langrisser) repository and the [BannerNews site](https://bannernews.github.io/langrisser/index_en.html). The bot checks every 4 hours for upstream commits that change data files and reloads automatically. If `ANNOUNCE_CHANNEL_ID` is set, new heroes are announced in that channel when detected.
 
-Each good load is saved to `CACHE_PATH`. If the site is unreachable when the bot starts, it answers from that copy and retries every 10 minutes until a fresh load succeeds. With `OFFLINE=1` the bot runs only from that copy and makes no BannerNews or GitHub calls; images are still loaded from the BannerNews site by Discord. Everything the bot shows is English: BannerNews links its records by Russian names, so `bannernews.py` translates those links and builds image URLs during a load, and nothing Russian is stored or shown. A name with no English entry is hidden rather than shown in Russian. After each reload the bot runs a data health check (hidden untranslated names, any Cyrillic left in the data, missing builds, leftover HTML, new upstream files); if `ADMIN_CHANNEL_ID` is set, changes in the result are posted there.
+Each good load is saved to `CACHE_PATH`. If the site is unreachable when the bot starts, it answers from that copy and retries every 10 minutes until a fresh load succeeds. With `OFFLINE=1` the bot runs only from that copy and makes no BannerNews or GitHub calls; images are still loaded from the BannerNews site by Discord. Everything the bot shows is English: BannerNews links its records by Russian names, so `bannernews.py` translates those links and builds image URLs during a load, and nothing Russian is stored or shown. A name with no English entry is hidden rather than shown in Russian. After each reload the bot runs a data health check (hidden untranslated names, any Cyrillic left in the data, missing builds, leftover HTML, new upstream files); if `ADMIN_CHANNEL_ID` is set, changes in the result are posted there (the last report is kept in `health_report.json`, so a restart doesn't repost it).
 
 Exclusive item names come from `game_item_names.json`, read from the game's own English data, because BannerNews shows a placeholder ("Global - dd.mm.yyyy") until it lists a name and has some typos. To refresh it after a game update, on a Mac with the game installed:
 
@@ -77,4 +77,4 @@ pip install pytest
 python -m pytest tests
 ```
 
-The tests run against live BannerNews data. A GitHub Action runs them on every push and once a day, so upstream format changes show up as a failed run.
+`tests/test_offline.py` needs no network; the rest run against live BannerNews data, downloading each file once per run. A GitHub Action runs them on every push and once a day, so upstream format changes show up as a failed run.

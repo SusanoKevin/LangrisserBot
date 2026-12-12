@@ -28,3 +28,6 @@ CLAUDE.md
 # Bot data cache
 cache.json
 cache.json.tmp
+
+# Last data health report posted
+health_report.json

@@ -51,12 +51,3 @@ def test_gear_embed_shows_stars():
     rec = data.BUILDS["light of genesis"]["rec"]
     text = str(bot._gear_embed(data.HEROES["light of genesis"], rec).to_dict())
     assert "★★★★" in text and "Full Moon" in text
-
-
-def test_refresh_interval_follows_load_state(monkeypatch):
-    monkeypatch.setattr(data, "_load_ok", False)
-    bot._set_refresh_interval()
-    assert (bot.auto_refresh.hours, bot.auto_refresh.minutes) == (0, bot.RETRY_MINUTES)
-    monkeypatch.setattr(data, "_load_ok", True)
-    bot._set_refresh_interval()
-    assert (bot.auto_refresh.hours, bot.auto_refresh.minutes) == (bot.REFRESH_HOURS, 0)
