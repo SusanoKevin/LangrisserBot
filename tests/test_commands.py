@@ -223,9 +223,10 @@ def test_build_sp_images_are_one_entry_with_tabs():
     tabs = buttons(reply)
     assert tabs["Base"].disabled
     edit = press(tabs["SP"].custom_id).edited[0]
-    assert edit["attachments"][0].filename == "SP_Rachel.png"     # Discord would swap the space anyway
+    upload = edit["attachments"][0].filename                     # case follows the file on disk
+    assert upload.lower() == "sp_rachel.png"                      # Discord would swap the space anyway
     assert edit["embed"].title == "SP Rachel"
-    assert edit["embed"].image.url == "attachment://SP_Rachel.png"
+    assert edit["embed"].image.url == f"attachment://{upload}"
 
 
 def test_every_build_image_url_matches_its_upload():
