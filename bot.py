@@ -170,10 +170,10 @@ async def _enchant_ac(interaction: discord.Interaction, current: str) -> list[ap
 
 def _quickinfo_embeds(hero: dict, build: dict | None) -> list[discord.Embed]:
     color    = RARITY_COLOR.get(hero.get("rarity", ""), 0x4169E1)
-    hero_page = data.get_hero_page_url(hero) or _SITE_URL
-    portrait  = data.get_portrait_url(hero)
-    codes     = hero.get("faction_codes", [])
-    faction_icon = data.get_faction_icon_url(codes[0]) if codes else ""
+    hero_page = hero.get("page") or _SITE_URL
+    portrait  = hero.get("portrait", "")
+    factions  = hero.get("factions", [])
+    faction_icon = data.get_faction_icon_url(factions[0]) if factions else ""
 
     e1 = discord.Embed(
         title=f"{hero['name']}  {RARITY_LABEL.get(hero['rarity'], hero['rarity'])}",
@@ -198,7 +198,7 @@ def _quickinfo_embeds(hero: dict, build: dict | None) -> list[discord.Embed]:
         e1.add_field(name="Tags", value=", ".join(tags), inline=True)
 
     if not build:
-        chibi = data.get_chibi_url(hero)
+        chibi = hero.get("chibi", "")
         if chibi:
             e1.set_image(url=chibi)
         e1.description = f"No build data found.\n[View on bannernews]({_SITE_URL})"
@@ -211,11 +211,11 @@ def _quickinfo_embeds(hero: dict, build: dict | None) -> list[discord.Embed]:
     if build.get("talent_name"):
         # The description holds 4,096 characters, so long talents are not cut mid-sentence
         e1.description = f"**Talent: {build['talent_name']}**\n" + _clip(build.get("talent_desc", ""), _TALENT_MAX)
-    talent_icon = data.get_talent_icon_url(hero)
+    talent_icon = hero.get("talent_icon", "")
     if talent_icon:
         e1.set_image(url=talent_icon)
     else:
-        chibi = data.get_chibi_url(hero)
+        chibi = hero.get("chibi", "")
         if chibi:
             e1.set_image(url=chibi)
 
@@ -260,7 +260,7 @@ def _quickinfo_embeds(hero: dict, build: dict | None) -> list[discord.Embed]:
             desc = desc[:297] + "…"
         item_val += f"\n{desc}"
     e2.add_field(name="Exclusive Equipment", value=item_val, inline=False)
-    item_icon = data.get_item_icon_url(hero)
+    item_icon = hero.get("item_icon", "")
     if item_icon:
         e2.set_thumbnail(url=item_icon)
 
@@ -272,7 +272,7 @@ def _bonds_embeds(hero_name: str, bond: dict, hero: dict) -> list[discord.Embed]
     atk_partner = bond.get("atk_bond")
 
     embed = discord.Embed(title=hero_name, color=0x00BFFF)
-    portrait = data.get_portrait_url(hero)
+    portrait = hero.get("portrait", "")
     if portrait:
         embed.set_thumbnail(url=portrait)
 
@@ -291,10 +291,10 @@ def _bonds_embeds(hero_name: str, bond: dict, hero: dict) -> list[discord.Embed]
     return [embed]
 
 
-def _faction_embed(faction_name: str, heroes: list[dict], faction_code: str = "") -> discord.Embed:
+def _faction_embed(faction_name: str, heroes: list[dict]) -> discord.Embed:
     embed = discord.Embed(title=faction_name, color=0x2E8B57)
-    if faction_code:
-        embed.set_thumbnail(url=data.get_faction_icon_url(faction_code))
+    if icon := data.get_faction_icon_url(faction_name):
+        embed.set_thumbnail(url=icon)
     by_rarity: dict[str, list[str]] = {}
     for h in heroes:
         by_rarity.setdefault(h["rarity"], []).append(h["name"])
@@ -321,8 +321,8 @@ def _stars(n: str) -> str:
 def _gear_embed(hero: dict, rec: dict) -> discord.Embed:
     embed = discord.Embed(title=f"Recommended build: {hero['name']}",
                           color=RARITY_COLOR.get(hero.get("rarity", ""), 0x4169E1),
-                          url=data.get_hero_page_url(hero) or _SITE_URL)
-    if portrait := data.get_portrait_url(hero):
+                          url=hero.get("page") or _SITE_URL)
+    if portrait := hero.get("portrait"):
         embed.set_thumbnail(url=portrait)
     if rec["pve"] or rec["pvp"]:
         embed.add_field(name="Rating", value=f"PvE {_stars(rec['pve'])}\nPvP {_stars(rec['pvp'])}", inline=False)
@@ -336,8 +336,8 @@ def _gear_embed(hero: dict, rec: dict) -> discord.Embed:
 
 def _skills_embed(hero: dict, skills: list[dict]) -> discord.Embed:
     embed = discord.Embed(title=f"Skills: {hero['name']}", color=0x8A2BE2,
-                          url=data.get_hero_page_url(hero) or _SITE_URL)
-    if portrait := data.get_portrait_url(hero):
+                          url=hero.get("page") or _SITE_URL)
+    if portrait := hero.get("portrait"):
         embed.set_thumbnail(url=portrait)
     shown = skills[:25]
     per_skill = min(1024, _EMBED_BUDGET // max(1, len(shown)))
@@ -355,7 +355,7 @@ def _skills_embed(hero: dict, skills: list[dict]) -> discord.Embed:
 def _soldier_embed(sold: dict) -> discord.Embed:
     embed = discord.Embed(title=sold["name"], description=_clip(data._clean_html(sold.get("desc", "")), 2000),
                           color=0xB8860B)
-    if icon := data.get_soldier_icon_url(sold):
+    if icon := sold.get("icon"):
         embed.set_thumbnail(url=icon)
     for label, key in [("HP", "hp"), ("ATK", "atk"), ("DEF", "def"), ("MDEF", "mdef"),
                        ("Mobility", "mobility"), ("Range", "range"),
@@ -370,7 +370,7 @@ def _soldier_embed(sold: dict) -> discord.Embed:
 
 def _item_embed(item: dict) -> discord.Embed:
     embed = discord.Embed(title=item["name"], description=_clip(item.get("desc", ""), 2000), color=0x708090)
-    if icon := data.get_common_item_icon_url(item):
+    if icon := item.get("icon"):
         embed.set_thumbnail(url=icon)
     if item.get("slot"):
         embed.add_field(name="Slot", value=item["slot"])
@@ -557,20 +557,8 @@ async def faction(interaction: discord.Interaction, name: str):
     if not matched:
         await interaction.response.send_message(f"No heroes found for faction `{name}`.", ephemeral=True)
         return
-    faction_display = name.title()
-    faction_code = ""
-    for h in matched:
-        for i, f in enumerate(h.get("factions", [])):
-            if q in f.lower():
-                faction_display = f
-                codes = h.get("faction_codes", [])
-                faction_code = codes[i] if i < len(codes) else ""
-                break
-        if faction_code:
-            break
-    if not faction_code:
-        faction_code = data.get_faction_code(faction_display)
-    await interaction.response.send_message(embed=_faction_embed(faction_display, matched, faction_code))
+    faction_display = next((f for h in matched for f in h["factions"] if q in f.lower()), name.title())
+    await interaction.response.send_message(embed=_faction_embed(faction_display, matched))
 
 
 async def _hero_or_reply(interaction: discord.Interaction, hero: str) -> dict | None:

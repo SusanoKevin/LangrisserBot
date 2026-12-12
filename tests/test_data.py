@@ -3,6 +3,7 @@ import re
 
 import pytest
 
+import bannernews
 import data
 
 CYRILLIC = re.compile("[а-яА-ЯёЁ]")
@@ -14,8 +15,8 @@ def loaded():
 
 
 def test_latinize_replaces_cyrillic_lookalikes():
-    assert data._latinize("Neсroblade") == "Necroblade"
-    assert data._latinize("Leon") == "Leon"
+    assert bannernews.latinize("Neсroblade") == "Necroblade"
+    assert bannernews.latinize("Leon") == "Leon"
 
 
 def test_hero_names_have_no_cyrillic():
@@ -46,8 +47,8 @@ def test_brightsummoner_has_build():
 
 
 def test_talent_icon_uses_hero_talent_folder():
-    url = data.get_talent_icon_url(data.HEROES["varna"])
-    assert url == data._IMG + "heroes/talent/%D0%92%D0%B0%D1%80%D0%BD%D0%B0.png"
+    url = data.HEROES["varna"]["talent_icon"]
+    assert url == bannernews._IMG + "heroes/talent/%D0%92%D0%B0%D1%80%D0%BD%D0%B0.png"
 
 
 def test_every_hero_has_a_build():
@@ -61,7 +62,7 @@ def test_laird_misspelling_translates():
 
 
 def test_girl_in_the_shell_has_no_talent_icon():
-    assert data.get_talent_icon_url(data.HEROES["girl in the shell"]) == ""
+    assert data.HEROES["girl in the shell"]["talent_icon"] == ""
 
 
 def test_clean_html_converts_tags():
@@ -147,13 +148,16 @@ def test_recommended_builds_are_english():
     names = [n for b in data.BUILDS.values() if b.get("rec")
              for k in ("enchants", "weapon", "armor", "helmet", "accessory", "soldiers")
              for n in b["rec"][k]]
-    bad = [n for n in names if CYRILLIC.search(n)]
     assert len(names) > 2000
-    assert len(bad) <= len(names) // 100, bad
+    assert [n for n in names if CYRILLIC.search(n)] == []
 
 
 def test_chibi_uses_letter_from_class_stats():
-    assert data.get_chibi_url(data.HEROES["aaron"]).endswith("/Chibi/0B.png")
+    assert data.HEROES["aaron"]["chibi"].endswith("/Chibi/0B.png")
+
+
+def test_misspelled_skill_owners_get_their_skills():
+    assert data.SKILLS["dieharte"] and data.SKILLS["excella"]
 
 
 def test_items_enchants_and_skills_loaded():
@@ -172,12 +176,21 @@ def test_health_report_is_clean():
 def test_clean_html_decodes_entities_and_mixed_script_typos():
     assert data._clean_html("(Conditions&nbsp;SP)") == "(Conditions SP)"
     assert data._clean_html("DEF, МDEF +5%, 1.6х damage") == "DEF, MDEF +5%, 1.6x damage"
-    assert data._clean_html("нет") == "нет"  # real Russian words stay
+    assert data._clean_html("physical вamage") == "physical damage"
 
 
-def test_chibi_without_letter_uses_plain_zero(monkeypatch):
-    monkeypatch.setattr(data, "_CHIBI_PATH", {})  # no file list: fall back to the letter rule
-    assert data.get_chibi_url(data.HEROES["erza"]).endswith("/Chibi/0.png")
+def _no_file_list():
+    raise OSError("rate limit exceeded")
+
+
+def test_chibi_without_file_list_or_saved_copy_uses_letter_rule(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "_CACHE_PATH", str(tmp_path / "missing.json"))
+    monkeypatch.setattr(data, "_repo_files", _no_file_list)
+    monkeypatch.setattr(data, "HEROES", {})  # fresh process
+    data.load_all()
+    assert data.HEROES["erza"]["chibi"].endswith("/Chibi/0.png")   # blank letter
+    assert data.HEROES["aaron"]["chibi"].endswith("/Chibi/0B.png")
+    data.load_all()
 
 
 SAMPLE_TREE = [
@@ -191,26 +204,34 @@ SAMPLE_TREE = [
 
 
 def test_chibi_paths_follow_real_files():
-    paths = data._chibi_paths(SAMPLE_TREE, {"эрза": "", "аарон": "B", "метью": ""},
-                              ["Эрза", "Аарон", "Метью", "Нет такого"])
+    names = bannernews.Names()
+    for ru, en, letter in [("Эрза", "Erza", ""), ("Аарон", "Aaron", "B"),
+                           ("Метью", "Matthew", ""), ("Нет такого", "Nobody", "")]:
+        names.add_hero(ru, en)
+        names.add_chibi_letter(ru, letter)
+    paths = bannernews.chibi_paths(SAMPLE_TREE, names)
     assert paths == {
-        "эрза": "Эрза/Chibi/0.png",
-        "аарон": "Аарон/Chibi/0B.png",
-        "метью": "Метью Ас/Chibi/0B.png",   # folder named after a class variant
+        "erza": bannernews.chibi_url("Эрза/Chibi/0.png"),
+        "aaron": bannernews.chibi_url("Аарон/Chibi/0B.png"),
+        "matthew": bannernews.chibi_url("Метью Ас/Chibi/0B.png"),   # folder named after a class variant
     }
 
 
+def _erza_only_tree() -> list[str]:
+    return [f"{bannernews.CHIBI_DIR}{data._names.hero_ru['erza']}/Chibi/0.png"]
+
+
 def test_hero_without_chibi_file_gets_portrait(monkeypatch):
-    monkeypatch.setattr(data, "_CHIBI_PATH", {"эрза": "Эрза/Chibi/0.png"})
-    hero = data.HEROES["aaron"]
-    assert data.get_chibi_url(hero) == data.get_portrait_url(hero)
+    monkeypatch.setattr(data, "HEROES", {k: dict(h) for k, h in data.HEROES.items()})
+    monkeypatch.setattr(data, "_repo_files", _erza_only_tree)
+    data._attach_chibis({})
+    assert data.HEROES["erza"]["chibi"].endswith("/Chibi/0.png")
+    assert data.HEROES["aaron"]["chibi"] == data.HEROES["aaron"]["portrait"]
 
 
-def test_every_hero_has_an_existing_chibi_or_portrait():
+def test_every_hero_has_an_existing_chibi():
     data.load_all()
-    assert data._CHIBI_PATH, "file list from the GitHub tree API did not load"
-    assert [h["name"] for h in data.HEROES.values()
-            if h["name_ru"].lower() not in data._CHIBI_PATH] == []
+    assert [h["name"] for h in data.HEROES.values() if h["chibi"] == h["portrait"]] == []
 
 
 # --- offline mode ---------------------------------------------------------
@@ -241,15 +262,17 @@ def test_offline_mode_without_saved_copy_fails_cleanly(tmp_path, monkeypatch):
 
 def test_chibi_list_survives_github_api_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "_CACHE_PATH", str(tmp_path / "cache.json"))
-    monkeypatch.setattr(data, "load_chibis", lambda: data.__dict__.update(_CHIBI_PATH={"эрза": "Эрза/Chibi/0.png"}))
-    assert data.load_all()                       # saves a copy with the chibi list
+    monkeypatch.setattr(data, "_repo_files", _erza_only_tree)
+    assert data.load_all()                       # saves a copy with the chibi links
+    erza = data.HEROES["erza"]["chibi"]
+    assert erza.endswith("/Chibi/0.png")
 
-    def api_down():
-        raise OSError("rate limit exceeded")
-    monkeypatch.setattr(data, "load_chibis", api_down)
-    monkeypatch.setattr(data, "_CHIBI_PATH", {})  # fresh process
+    monkeypatch.setattr(data, "_repo_files", _no_file_list)
+    monkeypatch.setattr(data, "HEROES", {})      # fresh process
     assert data.load_all()
-    assert data._CHIBI_PATH == {"эрза": "Эрза/Chibi/0.png"}
+    assert data.HEROES["erza"]["chibi"] == erza
+    assert data.HEROES["aaron"]["chibi"] == data.HEROES["aaron"]["portrait"]
+    data.load_all()
 
 
 # --- exclusive item names read from the game client -----------------------
@@ -328,7 +351,35 @@ def test_recommended_gear_uses_fixed_item_names():
 
 
 def test_faction_names_match_the_game():
-    assert set(data.FACTION_MAP.values()) == {
+    assert set(data.FACTION_NAMES) == {
         "Dark Reincarnation", "Empire's Honor", "Heroes of Time", "Langrisser Re:Incarnation Tensei",
         "Legion of Glory", "Meteor Strike", "Mythical Realm", "Origins of Light", "Princess Alliance",
         "Protagonists", "Strategic Masters", "Yeless Legends"}
+
+
+# --- English only ---------------------------------------------------------
+
+def test_saved_copy_has_no_russian(tmp_path, monkeypatch):
+    path = tmp_path / "cache.json"
+    monkeypatch.setattr(data, "_CACHE_PATH", str(path))
+    assert data.load_all()
+    assert not CYRILLIC.search(path.read_text(encoding="utf-8"))
+    assert data._cyrillic_entries() == []
+
+
+def test_heroes_carry_no_russian_name():
+    assert not any("name_ru" in h or "faction_codes" in h for h in data.HEROES.values())
+    assert not any("name_ru" in t for t in (*data.SOLDIERS.values(), *data.ITEMS.values()))
+
+
+def test_untranslated_names_are_hidden_and_reported():
+    names = bannernews.Names()
+    names.add_soldier("Служанка", "Maid")
+    assert names.soldiers_in("Служанка,Неизвестный,Lancer") == ["Maid", "Lancer"]
+    assert names.enchants_in("Сплоченность") == []
+    assert names.reported_gaps() == ["Неизвестный"]   # known upstream gaps stay quiet
+
+
+def test_faction_icon_by_english_name():
+    assert data.get_faction_icon_url("Legion of Glory").endswith("/hero_filter/factions/%D0%9B%D0%A1.png")
+    assert data.get_faction_icon_url("Nope") == ""

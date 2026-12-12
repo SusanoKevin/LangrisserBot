@@ -71,7 +71,7 @@ def test_lookup_commands_answer_every_entry(command, table):
 
 
 def test_faction_and_build_commands():
-    for code, name in data.FACTION_MAP.items():
+    for name in data.FACTION_NAMES:
         assert is_answer(run("faction", name)), name
     for stem in sorted(bot._build_stems()):
         reply = run("build", stem)

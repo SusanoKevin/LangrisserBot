@@ -8,85 +8,24 @@ import logging
 import urllib.parse
 import urllib.request
 
+import bannernews
+from bannernews import Names
+
 logger = logging.getLogger(__name__)
 
 _BASE_URL          = "https://raw.githubusercontent.com/bannernews/langrisser/master/js/"
 _GITHUB_API        = "https://api.github.com/repos/bannernews/langrisser/commits"
 _GITHUB_TREE       = "https://api.github.com/repos/bannernews/langrisser/git/trees/HEAD?recursive=1"
-_CHIBI_DIR         = "images/heroes/heroes_list/"
-_IMG               = "https://bannernews.github.io/langrisser/images/"
-_PORTRAIT_BASE     = _IMG + "head/"
-_HERO_PAGE_BASE    = "https://bannernews.github.io/langrisser/hero_en.html?name="
-_CLASS_ICON_BASE   = _IMG + "classes/"
-_SOLDIER_ICON_BASE = _IMG + "soldIcons/all/"
-_FACTION_ICON_BASE = _IMG + "hero_filter/factions/"
-_CHIBI_BASE        = _IMG + "heroes/heroes_list/"
-_ITEM_ICON_BASE    = _IMG + "itemIcons/all/"
-_TALENT_ICON_BASE  = _IMG + "heroes/talent/"
-_ENCHANT_ICON_BASE = _IMG + "chants/"
+_ENCHANT_ICON_BASE = "https://bannernews.github.io/langrisser/images/chants/"
+_CLASS_ICON_BASE   = "https://bannernews.github.io/langrisser/images/classes/"
 _SITE              = "https://bannernews.github.io/langrisser/"
 _CACHE_PATH        = os.getenv("CACHE_PATH", "cache.json")
 # OFFLINE=1: serve only the saved copy at CACHE_PATH and never contact BannerNews or GitHub
 _OFFLINE           = os.getenv("OFFLINE", "").strip().lower() in ("1", "true", "yes")
 _UA                = {"User-Agent": "KillerWhalesBot"}
 
-FACTION_MAP = {
-    "ЛС":   "Legion of Glory",
-    "ИМП":  "Empire's Honor",
-    "АП":   "Princess Alliance",
-    "ИС":   "Origins of Light",
-    "МС":   "Strategic Masters",
-    "ТР":   "Dark Reincarnation",
-    "ГГ":   "Protagonists",
-    "ГЙ":   "Yeless Legends",
-    "МУ":   "Meteor Strike",
-    "ТАИР": "Mythical Realm",
-    "РЕ":   "Langrisser Re:Incarnation Tensei",
-    "ГВ":   "Heroes of Time",
-}
-
-_GENDER     = {"М", "Ж"}
-_SKIP_CODES = {"ФБ"}
-
-_MOVE_TYPE_EN = {
-    "ходьба":  "Walking",
-    "полет":   "Flying",
-    "пловец":  "Swimming",
-    "всадник": "Riding",
-    "парение": "Hovering",
-}
-
-STORY_MAP = {
-    "Л13":  "Ch. 1-3",
-    "Л45":  "Ch. 4-5",
-    "М1":   "Mobile Ch. 1",
-    "М2":   "Mobile Ch. 2",
-    "М3":   "Mobile Ch. 3",
-    "РЕИ":  "Reincarnation",
-    "Т":    "Tactical",
-    "Мил":  "Militia",
-}
-
-_WEAPON_EN = {
-    "топор": "Axe", "копье": "Spear", "меч": "Sword", "лук": "Bow",
-    "жезл": "Staff", "книга": "Tome", "кинжал": "Dagger", "молот": "Hammer",
-    "коса": "Scythe", "посох": "Staff", "катана": "Katana", "нож": "Knife",
-}
-
-_ARMOR_EN = {
-    "тяжелая": "Heavy", "легкая": "Light", "волшебная": "Magic",
-    "водная": "Aqua", "обычная": "Normal", "тканевая": "Cloth",
-}
-
-# Heroes absent from heroesDat_en.js — supplement until bannernews adds them upstream
-_RU_SUPPLEMENT = {
-    "гибискус": "Broken-Winged Bird",
-    "рандель":  "Randele",
-    "лейд":     "Laird",  # soldier files misspell Лэйд
-}
-
-# Heroes whose talent icon is missing upstream; the embed falls back to the chibi image
-_NO_TALENT_ICON = {"девушка в доспехах"}
+# English faction names, as in the game
+FACTION_NAMES = list(bannernews.FACTIONS.values())
 
 _ITEM_SLOT_EN = {"weapon": "Weapon", "body": "Armor", "hat": "Helmet", "accessoir": "Accessory"}
 
@@ -111,19 +50,14 @@ ENCHANTS:   dict[str, dict]       = {}
 SKILLS:     dict[str, list[dict]] = {}
 HERO_NAMES: list[str]             = []
 
-_RU_TO_EN:      dict[str, str] = {}
-_SOLDIER_RU_EN: dict[str, str] = {}
-_ITEM_RU_EN:    dict[str, str] = {}
-_ENCHANT_RU_EN: dict[str, str] = {}
-_CHIBI_LETTER:  dict[str, str] = {}
-_CHIBI_PATH:    dict[str, str] = {}   # hero ru name -> existing "<folder>/Chibi/<file>"
+# Translation tables of the last load; never cached
+_names: Names = Names()
 _last_commit_sha: str = ""
 _load_ok: bool = False
 
 # Everything the disk cache saves and restores
 _CACHE_KEYS = (
     "HEROES", "BONDS", "SOLDIERS", "BUILDS", "ITEMS", "ENCHANTS", "SKILLS", "HERO_NAMES",
-    "_RU_TO_EN", "_SOLDIER_RU_EN", "_ITEM_RU_EN", "_ENCHANT_RU_EN", "_CHIBI_LETTER", "_CHIBI_PATH",
 )
 
 
@@ -179,41 +113,15 @@ def _extract_array(js: str, var_name: str) -> list:
     return json.loads(js[start : i + 1])
 
 
-def _parse_factions(raw: str) -> tuple[list[str], list[str], str | None]:
-    codes = [c.strip() for c in raw.split(",") if c.strip()]
-    faction_codes = [c for c in codes if c not in _GENDER and c not in _SKIP_CODES]
-    factions = [FACTION_MAP.get(c, c) for c in faction_codes]
-    gender = "Female" if "Ж" in codes else "Male" if "М" in codes else None
-    return factions, faction_codes, gender
-
-
 def _field(row: list, i: int) -> str:
     return row[i].strip() if i < len(row) and row[i] else ""
-
-
-# Cyrillic letters that look like Latin ones; upstream English names sometimes contain them
-_LOOKALIKES = str.maketrans("АВЕКМНОРСТХаеорсухі", "ABEKMHOPCTXaeopcyxi")
-
-
-def _latinize(s: str) -> str:
-    return s.translate(_LOOKALIKES)
-
-
-def _fix_sp(s: str) -> str:
-    """Upstream sometimes truncates the "SP" suffix to "S" (e.g. "Катапульта S")."""
-    return re.sub(r" S(?=,|$)", " SP", s)
-
-
-_MIXED_WORD = re.compile(r"\S*[A-Za-z0-9]\S*")
 
 
 def _clean_html(s: str) -> str:
     """Turn the site's <br>/<b> markup into Discord text and drop any other tags."""
     s = re.sub(r"<\s*br\s*/?>", "\n", s, flags=re.I)
     s = re.sub(r"<\s*/?\s*b\s*>", "**", s, flags=re.I)
-    s = html.unescape(re.sub(r"<[^>]*>", "", s))
-    # Upstream English text sometimes has a Cyrillic lookalike inside a Latin word ("МDEF", "1.6х")
-    return _MIXED_WORD.sub(lambda m: _latinize(m.group()), s)
+    return bannernews.english_text(html.unescape(re.sub(r"<[^>]*>", "", s)))
 
 
 # Exclusive item names read from the game client (tools/extract_game_names.py).
@@ -276,99 +184,92 @@ def _item_name(s: str) -> str:
     return f"Unnamed (global release {d:%b} {d.day}, {d.year})"
 
 
-def _split_ru(s: str, tr: dict[str, str]) -> list[str]:
-    return [tr.get(p.strip().lower(), p.strip()) for p in s.split(",") if p.strip()] if s else []
-
-
 # ---------------------------------------------------------------------------
 # Loaders
 # ---------------------------------------------------------------------------
 
 def load_heroes() -> None:
-    global HEROES, HERO_NAMES, _RU_TO_EN
+    global HEROES, HERO_NAMES
     rows = _extract_array(_fetch("heroesDat_en.js"), "heroesDat")
-    heroes, ru_map = {}, {}
+    heroes = {}
     for row in rows[1:]:
-        if not (name_en := _latinize(row[1].strip())):
+        if not (name_en := bannernews.latinize(row[1].strip())):
             continue
         name_en = _game_fix("heroes", name_en)
-        name_ru = row[0].strip()
-        factions, faction_codes, gender = _parse_factions(row[2])
+        _names.add_hero(row[0], name_en)
+        factions, gender = _names.factions(row[2])
         heroes[name_en.lower()] = {
-            "name":          name_en,
-            "name_ru":       name_ru,
-            "factions":      factions,
-            "faction_codes": faction_codes,
-            "gender":        gender,
-            "rarity":        row[3],
-            "forge":         row[4] == "forge",
-            "sp":            row[5] == "SP",
-            "story":         STORY_MAP.get(row[6], row[6]),
+            "name":     name_en,
+            "factions": factions,
+            "gender":   gender,
+            "rarity":   row[3],
+            "forge":    row[4] == "forge",
+            "sp":       row[5] == "SP",
+            "story":    _names.story(row[6]),
+            "chibi":    "",
+            **bannernews.hero_images(row[0].strip()),
         }
-        ru_map[name_ru.lower()] = name_en
-    HEROES, HERO_NAMES, _RU_TO_EN = heroes, sorted(h["name"] for h in heroes.values()), {**_RU_SUPPLEMENT, **ru_map}
+    HEROES, HERO_NAMES = heroes, sorted(h["name"] for h in heroes.values())
     logger.info(f"Loaded {len(HEROES)} heroes")
 
 
 def load_bonds() -> None:
     global BONDS
-    tr  = lambda s: _RU_TO_EN.get(s.strip().lower(), s.strip())
-    # Bond partner fields can contain comma-separated lists; translate each name individually
-    trp = lambda s: (", ".join(tr(p) for p in s.split(",") if p.strip())) if s else None
+    # Bond partner fields can hold comma-separated lists
+    partners = lambda s: ", ".join(_names.heroes_in(s)) or None
     rows = _extract_array(_fetch("bondDat_en.js"), "bondDat")
     bonds: dict[str, dict] = {}
     for row in rows[1:]:
-        name_en = tr(row[0])
+        if not (name_en := _names.hero(row[0])):
+            continue
         bonds[name_en.lower()] = {
             "name":           name_en,
-            "def_bond":       trp(row[1]),
-            "atk_bond":       trp(row[2]),
-            "needed_for_def": _split_ru(row[3], _RU_TO_EN),
-            "needed_for_atk": _split_ru(row[4], _RU_TO_EN),
+            "def_bond":       partners(row[1]),
+            "atk_bond":       partners(row[2]),
+            "needed_for_def": _names.heroes_in(row[3]),
+            "needed_for_atk": _names.heroes_in(row[4]),
         }
     BONDS = bonds
     logger.info(f"Loaded {len(BONDS)} bond entries")
 
 
 def load_soldiers() -> None:
-    global SOLDIERS, _SOLDIER_RU_EN
+    global SOLDIERS
     # SP soldiers live in their own file with the same columns
     rows = [row for f in ("soldDat_en.js", "soldDat_sp_en.js")
             for row in _extract_array(_fetch(f), "soldDat")[1:]]
-    soldiers, ru_en = {}, {}
+    soldiers = {}
     for row in rows:
         if not (name_en := _game_fix("soldiers", row[1].strip())):
             continue
-        name_ru = row[0].strip()
-        ru_en[name_ru.lower()] = name_en
+        _names.add_soldier(row[0], name_en)
         soldiers[name_en.lower()] = {
             "name":        name_en,
-            "name_ru":     name_ru,
             "hp":          row[2],
             "atk":         row[3],
             "def":         row[4],
             "mdef":        row[5],
             "mobility":    row[6],
             "range":       row[7],
-            "desc":        row[9],
+            "desc":        bannernews.english_text(row[9]),
             "troop_class": row[10],
-            "heroes":      _split_ru(row[11], _RU_TO_EN),
-            "move_type":   _MOVE_TYPE_EN.get(v := _field(row, 12), v),
+            "heroes":      _names.heroes_in(row[11]),
+            "move_type":   _names.move_type(_field(row, 12)),
+            "icon":        bannernews.soldier_icon(row[0]),
         }
-    SOLDIERS, _SOLDIER_RU_EN = soldiers, ru_en
+    SOLDIERS = soldiers
     logger.info(f"Loaded {len(SOLDIERS)} soldiers")
 
 
 def load_items() -> None:
-    global ITEMS, _ITEM_RU_EN
-    items, ru_en = {}, {}
+    global ITEMS
+    items = {}
     for row in _extract_array(_fetch("itemDat_en.js"), "itemDat")[1:]:
         if not (name_en := _game_fix("items", _field(row, 1))):
             continue
-        ru_en[_field(row, 0).lower()] = name_en
+        _names.add_item(_field(row, 0), name_en)
         items[name_en.lower()] = {
             "name":    name_en,
-            "name_ru": _field(row, 0),
             "slot":    _ITEM_SLOT_EN.get(_field(row, 2), _field(row, 2)),
             "stats":   ", ".join(
                 f"{lbl} +{v}"
@@ -376,20 +277,10 @@ def load_items() -> None:
                 if (v := _field(row, idx))
             ),
             "desc":    _clean_html(_field(row, 10)),
+            "icon":    bannernews.item_icon(_field(row, 0)),
         }
-    ITEMS, _ITEM_RU_EN = items, ru_en
+    ITEMS = items
     logger.info(f"Loaded {len(ITEMS)} items")
-
-
-# Short names the build table uses for enchantments
-_ENCHANT_ALIASES = {"метеор": "метеорит"}
-
-# Names the site uses in builds but never defines, so there is nothing to translate them from
-_KNOWN_UPSTREAM_GAPS = {"Сплоченность"}
-
-
-def _ru_key(name: str) -> str:
-    return name.strip().lower().replace("ё", "е")
 
 
 _ENCHANT_RE = re.compile(
@@ -400,10 +291,11 @@ _ENCHANT_RE = re.compile(
 
 
 def load_enchants() -> None:
-    """Enchantments only exist as HTML pages; pair Russian and English entries by icon file."""
-    global ENCHANTS, _ENCHANT_RU_EN
-    ru_by_icon = {icon: name.strip() for icon, name, *_ in _ENCHANT_RE.findall(_fetch_url(_SITE + "chants.html"))}
-    enchants, ru_en = {}, {}
+    """Enchantments only exist as HTML pages. Builds name them in Russian, so the
+    Russian page is read only to pair each name with the English one by icon file."""
+    global ENCHANTS
+    ru_by_icon = {icon: name for icon, name, *_ in _ENCHANT_RE.findall(_fetch_url(_SITE + "chants.html"))}
+    enchants = {}
     for icon, name, two, four in _ENCHANT_RE.findall(_fetch_url(_SITE + "chants_en.html")):
         name = name.strip()
         enchants[name.lower()] = {
@@ -413,16 +305,16 @@ def load_enchants() -> None:
             "icon": _ENCHANT_ICON_BASE + urllib.parse.quote(icon),
         }
         if icon in ru_by_icon:
-            ru_en[_ru_key(ru_by_icon[icon])] = name
+            _names.add_enchant(ru_by_icon[icon], name)
     if not enchants:
         raise ValueError("No enchantments found in chants_en.html")
-    ENCHANTS, _ENCHANT_RU_EN = enchants, ru_en
+    ENCHANTS = enchants
     logger.info(f"Loaded {len(ENCHANTS)} enchantments")
 
 
-def _build_entry(row: list) -> dict:
+def _build_entry(name_en: str, row: list) -> dict:
     return {
-        "name":           _RU_TO_EN.get(_field(row, 0).lower(), _field(row, 0)),
+        "name":           name_en,
         "talent_name":    _game_fix("skills", _field(row, 6)),
         "talent_desc":    _clean_html(_field(row, 7)),
         "item_name":      _item_name(_field(row, 8)),
@@ -436,40 +328,27 @@ def _build_entry(row: list) -> dict:
         "sold_atk":       f"+{atk}%" if (atk := _field(row, 19)) else "",
         "sold_def":       f"+{df}%" if (df := _field(row, 20)) else "",
         "sold_mdef":      f"+{mdef}%" if (mdef := _field(row, 21)) else "",
-        "soldiers":       _split_ru(_fix_sp(_field(row, 22)), _SOLDIER_RU_EN),
-        "soldiers_sp":    _split_ru(_fix_sp(_field(row, 23)), _SOLDIER_RU_EN),
-        "weapons":        _split_ru(_field(row, 24), _WEAPON_EN),
-        "armor":          _ARMOR_EN.get(ar, ar) if (ar := _field(row, 25)) else "",
+        "soldiers":       _names.soldiers_in(_field(row, 22)),
+        "soldiers_sp":    _names.soldiers_in(_field(row, 23)),
+        "weapons":        _names.weapons_in(_field(row, 24)),
+        "armor":          _names.armor(_field(row, 25)),
         "rec":            None,
     }
-
-
-def _enchant_en(name: str) -> str:
-    key = _ENCHANT_ALIASES.get(_ru_key(name), _ru_key(name))
-    if en := _ENCHANT_RU_EN.get(key) or _SOLDIER_RU_EN.get(name.lower()):
-        return en
-    # "2+2 синих" / "2+2 красных": two pairs of blue or red enchantments
-    return name.replace("синих", "blue").replace("красных", "red")
 
 
 def _rec_entry(row: list, exclusive: dict[str, str]) -> dict | None:
     """The site's "Rating and recommendations" panel: columns as in the `builds` header."""
     if not any(_field(row, i) for i in range(1, 9)):
         return None
-
-    def gear(i: int) -> list[str]:
-        names = [p.strip() for p in _field(row, i).split(",") if p.strip()]
-        return [_ITEM_RU_EN.get(n.lower()) or exclusive.get(n.lower()) or n for n in names]
-
     return {
-        "enchants":  [_enchant_en(p.strip()) for p in _field(row, 1).split(",") if p.strip()],
+        "enchants":  _names.enchants_in(_field(row, 1)),
         "pve":       _field(row, 2),
         "pvp":       _field(row, 3),
-        "weapon":    gear(4),
-        "armor":     gear(5),
-        "helmet":    gear(6),
-        "accessory": gear(7),
-        "soldiers":  _split_ru(_fix_sp(_field(row, 8)), _SOLDIER_RU_EN),
+        "weapon":    _names.gear_in(_field(row, 4), exclusive),
+        "armor":     _names.gear_in(_field(row, 5), exclusive),
+        "helmet":    _names.gear_in(_field(row, 6), exclusive),
+        "accessory": _names.gear_in(_field(row, 7), exclusive),
+        "soldiers":  _names.soldiers_in(_field(row, 8)),
     }
 
 
@@ -479,12 +358,12 @@ def _skill_types(js: str) -> list[str]:
 
 
 def _parse_skills(rows: list, types: list[str]) -> dict[str, list[dict]]:
-    """persSkills: a row holding only a Russian hero name starts that hero's skill list."""
+    """persSkills: a row holding only a hero name starts that hero's skill list."""
     skills: dict[str, list[dict]] = {}
     current: list[dict] | None = None
     for row in rows[1:]:
         if not any(_field(row, i) for i in range(1, 8)):
-            hero = _RU_TO_EN.get(_field(row, 0).lower())
+            hero = _names.hero(_field(row, 0))
             current = skills.setdefault(hero.lower(), []) if hero else None
             continue
         if current is None or not _field(row, 0):
@@ -494,9 +373,9 @@ def _parse_skills(rows: list, types: list[str]) -> dict[str, list[dict]]:
             "name":  _game_fix("skills", _field(row, 0)),
             "cost":  _field(row, 2),
             "type":  types[int(t)] if t.isdigit() and int(t) < len(types) else t,
-            "range": _field(row, 4),
-            "span":  _field(row, 5),
-            "cd":    _field(row, 6),
+            "range": bannernews.english_text(_field(row, 4)),
+            "span":  bannernews.english_text(_field(row, 5)),
+            "cd":    bannernews.english_text(_field(row, 6)),
             "desc":  _clean_html(_field(row, 7)),
         })
     return {k: v for k, v in skills.items() if v}
@@ -504,70 +383,55 @@ def _parse_skills(rows: list, types: list[str]) -> dict[str, list[dict]]:
 
 def load_builds() -> None:
     """en_data.js holds builds, recommended builds, skills and class stats; read it once."""
-    global BUILDS, SKILLS, _CHIBI_LETTER
+    global BUILDS, SKILLS
     builds: dict[str, dict] = {}
     skills: dict[str, list[dict]] = {}
-    chibi: dict[str, str] = {}
     game_names = _load_game_item_names()
     # Brightsummoner (ChrisLLR) has its own page and data file, same layout as en_data.js
     for f in ("en_data.js", "dataTableChrisLLR_en.js"):
         js = _fetch(f)
-        rows = [r for r in _extract_array(js, "dataTable")[1:] if _field(r, 0)]
-        exclusive = {}
-        for row in rows:
-            entry = _build_entry(row)
-            entry["item_name"] = game_names.get(_game_hero_key(entry["name"]), entry["item_name"])
-            builds[entry["name"].lower()] = entry
+        exclusive = {}   # hero key -> exclusive item; recommended gear names the hero for it
+        for row in _extract_array(js, "dataTable")[1:]:
+            if not (name_en := _names.hero(_field(row, 0))):
+                continue
+            entry = _build_entry(name_en, row)
+            entry["item_name"] = game_names.get(_game_hero_key(name_en), entry["item_name"])
+            builds[name_en.lower()] = entry
             item = entry["item_name"]
-            exclusive[_field(row, 0).lower()] = (
-                item if item and not item.startswith("Unnamed") else f"{entry['name']}'s exclusive"
-            )
+            exclusive[name_en.lower()] = item if item and not item.startswith("Unnamed") else f"{name_en}'s exclusive"
         for row in _extract_array(js, "builds")[1:]:
-            key = _RU_TO_EN.get(_field(row, 0).lower(), "").lower()
+            key = _names.hero(_field(row, 0)).lower()
             if key in builds:
                 builds[key]["rec"] = _rec_entry(row, exclusive)
         skills.update(_parse_skills(_extract_array(js, "persSkills"), _skill_types(js)))
         for row in _extract_array(js, "classStats")[1:]:
-            chibi.setdefault(_field(row, 0).lower(), _field(row, 14))
-    BUILDS, SKILLS, _CHIBI_LETTER = builds, skills, chibi
+            _names.add_chibi_letter(_field(row, 0), _field(row, 14))
+    BUILDS, SKILLS = builds, skills
     logger.info(f"Loaded {len(BUILDS)} build entries, {len(SKILLS)} skill lists")
 
 
-def _chibi_paths(paths: list[str], letters: dict[str, str], names_ru: list[str]) -> dict[str, str]:
-    """Pick an existing chibi file per hero from the repo's file list.
-
-    The folder is usually the hero's Russian name; some heroes only have folders
-    named after a class variant ("Метью Ас"). The file is 0<letter>.png, where the
-    letter comes from classStats and may be blank.
-    """
-    files: dict[str, set[str]] = {}
-    for p in paths:
-        parts = p[len(_CHIBI_DIR):].split("/") if p.startswith(_CHIBI_DIR) else []
-        if len(parts) == 3 and parts[1] == "Chibi":
-            files.setdefault(parts[0], set()).add(parts[2])
-    by_lower = {f.lower(): f for f in files}
-    result = {}
-    for ru in names_ru:
-        key = ru.lower()
-        folder = by_lower.get(key) or next(
-            (by_lower[f] for f in sorted(by_lower) if f.startswith(key + " ")), None)
-        if not folder:
-            continue
-        have = files[folder]
-        pick = next((f for f in (f"0{letters.get(key, 'A')}.png", "0.png", "0A.png") if f in have),
-                    sorted(have)[0])
-        result[key] = f"{folder}/Chibi/{pick}"
-    return result
-
-
-def load_chibis() -> None:
-    global _CHIBI_PATH
+def _repo_files() -> list[str]:
     tree = _api_get(_GITHUB_TREE)
     if tree.get("truncated"):
         logger.warning("GitHub file list is truncated; some chibi images may be missed")
-    paths = [e["path"] for e in tree.get("tree", [])]
-    _CHIBI_PATH = _chibi_paths(paths, _CHIBI_LETTER, [h["name_ru"] for h in HEROES.values()])
-    logger.info(f"Found chibi images for {len(_CHIBI_PATH)} heroes")
+    return [e["path"] for e in tree.get("tree", [])]
+
+
+def _attach_chibis(previous: dict[str, str]) -> None:
+    """Link only chibi files that exist, from the repo file list; heroes without
+    one get their portrait. If GitHub is unavailable, keep the last known links."""
+    try:
+        found = bannernews.chibi_paths(_repo_files(), _names)
+    except Exception as e:
+        logger.warning(f"Could not list chibi images: {e}")
+        found = None
+    for key, hero in HEROES.items():
+        if found is not None:
+            hero["chibi"] = found.get(key) or hero.get("portrait", "")
+        else:
+            hero["chibi"] = previous.get(key) or bannernews.guessed_chibi_url(key, _names)
+    if found is not None:
+        logger.info(f"Found chibi images for {len(found)} heroes")
 
 
 def _save_cache() -> None:
@@ -580,26 +444,27 @@ def _save_cache() -> None:
         logger.warning(f"Could not write data cache: {e}")
 
 
-def _load_cache() -> bool:
+def _read_cache() -> dict:
     try:
         with open(_CACHE_PATH, encoding="utf-8") as fh:
-            cached = json.load(fh)
+            return json.load(fh)
     except (OSError, ValueError) as e:
         logger.warning(f"No usable data cache: {e}")
+        return {}
+
+
+def _load_cache() -> bool:
+    if not (cached := _read_cache()):
         return False
     globals().update({k: cached[k] for k in _CACHE_KEYS if k in cached})
     logger.info(f"Restored {len(HEROES)} heroes from the data cache")
     return True
 
 
-def _restore_chibi_paths() -> None:
-    """Keep the last known chibi list rather than guessing file names."""
-    global _CHIBI_PATH
-    try:
-        with open(_CACHE_PATH, encoding="utf-8") as fh:
-            _CHIBI_PATH = json.load(fh).get("_CHIBI_PATH", {})
-    except (OSError, ValueError):
-        pass
+def _known_chibis() -> dict[str, str]:
+    """Chibi links from the heroes in memory, else from the saved copy."""
+    heroes = HEROES or _read_cache().get("HEROES", {})
+    return {k: h["chibi"] for k, h in heroes.items() if h.get("chibi")}
 
 
 def load_all() -> bool:
@@ -608,12 +473,14 @@ def load_all() -> bool:
     A full success is saved to disk; after a failure, any data still missing is
     restored from that cache so the bot keeps answering while the site is down.
     """
-    global _load_ok
+    global _load_ok, _names
     if _OFFLINE:
         _load_ok = _load_cache()
         return _load_ok
+    previous_chibis = _known_chibis()
+    _names = Names()
     ok = True
-    # Order matters: later loaders translate with maps the earlier ones build
+    # Order matters: later loaders translate with names the earlier ones add
     for name, fn in [
         ("heroes",   load_heroes),
         ("bonds",    load_bonds),
@@ -627,13 +494,7 @@ def load_all() -> bool:
         except Exception as e:
             logger.error(f"Failed to load {name}: {e}")
             ok = False
-    # Chibi images are only a fallback; a GitHub API hiccup should not fail the load
-    try:
-        load_chibis()
-    except Exception as e:
-        logger.warning(f"Could not list chibi images: {e}")
-        if not _CHIBI_PATH:
-            _restore_chibi_paths()
+    _attach_chibis(previous_chibis)
     if ok:
         _save_cache()
     elif not all((HEROES, BONDS, SOLDIERS, BUILDS)):
@@ -676,67 +537,20 @@ def check_for_updates() -> tuple[bool, list[str]]:
 # URL helpers
 # ---------------------------------------------------------------------------
 
-def get_portrait_url(hero: dict) -> str:
-    name_ru = hero.get("name_ru", "")
-    return (_PORTRAIT_BASE + urllib.parse.quote(name_ru + ".png")) if name_ru else ""
-
-
-def get_hero_page_url(hero: dict) -> str:
-    name_ru = hero.get("name_ru", "")
-    return (_HERO_PAGE_BASE + urllib.parse.quote(name_ru)) if name_ru else ""
-
-
 def get_class_icon_url(troop_class: str) -> str:
     return (_CLASS_ICON_BASE + troop_class.lower() + ".png") if troop_class else ""
 
 
-def get_soldier_icon_url(soldier: dict) -> str:
-    name_ru = soldier.get("name_ru", "")
-    return (_SOLDIER_ICON_BASE + urllib.parse.quote(name_ru + ".png")) if name_ru else ""
-
-
-def get_faction_icon_url(code: str) -> str:
-    return (_FACTION_ICON_BASE + urllib.parse.quote(code + ".png")) if code else ""
-
-
-def get_faction_code(faction_name: str) -> str:
-    return next((code for code, name in FACTION_MAP.items() if name == faction_name), "")
-
-
-def get_chibi_url(hero: dict) -> str:
-    name_ru = hero.get("name_ru", "")
-    if _CHIBI_PATH:
-        # The repo file list is known: only link a chibi that exists, else the portrait
-        path = _CHIBI_PATH.get(name_ru.lower())
-        return _CHIBI_BASE + urllib.parse.quote(path) if path else get_portrait_url(hero)
-    # No file list (GitHub API unavailable): the letter comes from classStats, blank means "0.png"
-    letter = _CHIBI_LETTER.get(name_ru.lower(), "A")
-    return (_CHIBI_BASE + urllib.parse.quote(name_ru) + f"/Chibi/0{letter}.png") if name_ru else ""
-
-
-def get_common_item_icon_url(item: dict) -> str:
-    name_ru = item.get("name_ru", "")
-    return (_ITEM_ICON_BASE + urllib.parse.quote(name_ru + ".png")) if name_ru else ""
-
-
-def get_item_icon_url(hero: dict) -> str:
-    name_ru = hero.get("name_ru", "")
-    return (_ITEM_ICON_BASE + urllib.parse.quote(name_ru + ".png")) if name_ru else ""
-
-
-def get_talent_icon_url(hero: dict) -> str:
-    name_ru = hero.get("name_ru", "")
-    if name_ru.lower() in _NO_TALENT_ICON:
-        return ""
-    return (_TALENT_ICON_BASE + urllib.parse.quote(name_ru + ".png")) if name_ru else ""
+def get_faction_icon_url(faction: str) -> str:
+    return bannernews.faction_icon(faction)
 
 
 # ---------------------------------------------------------------------------
 # Health report
 # ---------------------------------------------------------------------------
 
-_CYRILLIC = re.compile("[а-яА-ЯёЁ]")
 _HTML_TAG = re.compile(r"<\s*/?[a-z]", re.I)
+_URL_FIELDS = {"portrait", "page", "talent_icon", "item_icon", "chibi", "icon"}
 
 
 def _unknown_data_files() -> list[str]:
@@ -744,16 +558,26 @@ def _unknown_data_files() -> list[str]:
     return sorted(names - _KNOWN_JS)
 
 
+def _cyrillic_entries() -> list[str]:
+    """Entries with Cyrillic in anything a user can see."""
+    def has(v) -> bool:
+        if isinstance(v, str):
+            return bool(bannernews.CYRILLIC.search(v))
+        if isinstance(v, dict):
+            return any(has(x) for k, x in v.items() if k not in _URL_FIELDS)
+        return isinstance(v, list) and any(has(x) for x in v)
+    tables = {"hero": HEROES, "bond": BONDS, "soldier": SOLDIERS, "build": BUILDS,
+              "item": ITEMS, "enchant": ENCHANTS, "skills": SKILLS}
+    return [f"{label} {key}" for label, t in tables.items() for key, v in t.items() if has(v)]
+
+
 def health_report() -> list[str]:
     """Problems a user would see, one line each. Empty means healthy."""
     problems = []
-    shown = [b.get("soldiers", []) + b.get("soldiers_sp", []) for b in BUILDS.values()]
-    shown += [r[k] for b in BUILDS.values() if (r := b.get("rec"))
-              for k in ("enchants", "weapon", "armor", "helmet", "accessory", "soldiers")]
-    russian = sorted({n for names in shown for n in names
-                      if _CYRILLIC.search(n) and n not in _KNOWN_UPSTREAM_GAPS})
-    if russian:
-        problems.append(f"{len(russian)} untranslated names: {', '.join(russian[:10])}")
+    if gaps := _names.reported_gaps():
+        problems.append(f"{len(gaps)} names without an English translation (hidden): {', '.join(gaps[:10])}")
+    if leaks := _cyrillic_entries():
+        problems.append(f"{len(leaks)} entries show Cyrillic text: {', '.join(leaks[:10])}")
     if missing := [h["name"] for k, h in HEROES.items() if k not in BUILDS]:
         problems.append(f"{len(missing)} heroes without a build: {', '.join(missing[:10])}")
     texts = [b["talent_desc"] + b["item_desc"] for b in BUILDS.values()]
