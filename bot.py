@@ -88,12 +88,22 @@ async def _hero_ac(interaction: discord.Interaction, current: str) -> list[app_c
     return _name_choices(data.HERO_NAMES, current)
 
 
-def _build_stems() -> set[str]:
-    """Return the set of lowercased filename stems in the builds folder."""
+def _all_build_stems() -> set[str]:
     if not os.path.isdir(BUILD_DIR):
         return set()
     return {os.path.splitext(fn)[0].lower() for fn in os.listdir(BUILD_DIR)
             if os.path.splitext(fn)[1].lower() in IMAGE_EXTS}
+
+
+def _build_stems() -> set[str]:
+    """Lowercased filename stems in the builds folder, one per hero: an "sp <hero>"
+    image is reached through the SP button on "<hero>" when both exist."""
+    stems = _all_build_stems()
+    return {s for s in stems if not (s.startswith("sp ") and s[3:] in stems)}
+
+
+def _has_sp_build(stem: str) -> bool:
+    return f"sp {stem}" in _all_build_stems()
 
 
 def _stem_display(stem: str) -> str:
@@ -169,15 +179,21 @@ async def _enchant_ac(interaction: discord.Interaction, current: str) -> list[ap
 # Embed builders
 # ---------------------------------------------------------------------------
 
-def _quickinfo_embeds(hero: dict, build: dict | None) -> list[discord.Embed]:
-    color    = RARITY_COLOR.get(hero.get("rarity", ""), 0x4169E1)
+def _quickinfo_embeds(hero: dict, build: dict | None, sp: bool = False) -> list[discord.Embed]:
+    """The hero's card; sp=True shows the upgraded version (SP, or SSR for R heroes):
+    its talent, and all soldiers in one field."""
+    sp = sp and bool(build and build.get("sp_talent"))
+    upgrade = data.upgrade_label(hero) if sp else ""
+    rarity = "SSR" if upgrade == "SSR" else hero.get("rarity", "")
+    suffix = " SP" if upgrade == "SP" else ""
+    color    = RARITY_COLOR.get(rarity, 0x4169E1)
     hero_page = hero.get("page") or _SITE_URL
     portrait  = hero.get("portrait", "")
     factions  = hero.get("factions", [])
     faction_icon = data.get_faction_icon_url(factions[0]) if factions else ""
 
     e1 = discord.Embed(
-        title=f"{hero['name']}  {RARITY_LABEL.get(hero['rarity'], hero['rarity'])}",
+        title=f"{hero['name']}{suffix}  {RARITY_LABEL.get(rarity, rarity)}",
         color=color,
         url=hero_page,
     )
@@ -209,10 +225,16 @@ def _quickinfo_embeds(hero: dict, build: dict | None) -> list[discord.Embed]:
             e1.set_footer(text=_FOOTER)
         return [e1]
 
-    if build.get("talent_name"):
-        # The description holds 4,096 characters, so long talents are not cut mid-sentence
-        e1.description = f"**Talent: {build['talent_name']}**\n" + _clip(build.get("talent_desc", ""), _TALENT_MAX)
-    talent_icon = hero.get("talent_icon", "")
+    if sp:
+        talent = build["sp_talent"]
+        desc = talent["desc"] or "*BannerNews has not translated this talent yet.*"
+        e1.description = f"**{upgrade} Talent: {talent['name']}**\n" + _clip(desc, _TALENT_MAX)
+        talent_icon = talent["icon"]
+    else:
+        if build.get("talent_name"):
+            # The description holds 4,096 characters, so long talents are not cut mid-sentence
+            e1.description = f"**Talent: {build['talent_name']}**\n" + _clip(build.get("talent_desc", ""), _TALENT_MAX)
+        talent_icon = hero.get("talent_icon", "")
     if talent_icon:
         e1.set_image(url=talent_icon)
     else:
@@ -235,13 +257,11 @@ def _quickinfo_embeds(hero: dict, build: dict | None) -> list[discord.Embed]:
     if gear_parts:
         e1.add_field(name="Equipment Restrictions", value="\n".join(gear_parts), inline=True)
 
-    if build.get("soldiers"):
-        soldiers_str = ", ".join(build["soldiers"])
-        if len(soldiers_str) > 1024:
-            soldiers_str = soldiers_str[:1021] + "…"
-        e1.add_field(name="Recommended Soldiers", value=soldiers_str, inline=False)
-    if build.get("soldiers_sp"):
-        e1.add_field(name="SP Soldiers", value=", ".join(build["soldiers_sp"])[:1024], inline=False)
+    soldiers = build.get("soldiers", []) + (build.get("soldiers_sp", []) if sp else [])
+    if soldiers:
+        e1.add_field(name="Recommended Soldiers", value=_clip(", ".join(soldiers), 1024), inline=False)
+    if build.get("soldiers_sp") and not sp:
+        e1.add_field(name="SP Soldiers", value=_clip(", ".join(build["soldiers_sp"]), 1024), inline=False)
 
     if faction_icon:
         e1.set_footer(text=_FOOTER, icon_url=faction_icon)
@@ -477,6 +497,84 @@ async def before_refresh():
 
 
 # ---------------------------------------------------------------------------
+# Base / SP tabs
+# ---------------------------------------------------------------------------
+
+class TabButton(discord.ui.DynamicItem[discord.ui.Button],
+                template=r"tab:(?P<cmd>qi|bd):(?P<tab>base|sp):(?P<user>\d+):(?P<key>.+)"):
+    """A Base or SP button. Everything it needs is in its custom ID, so buttons on
+    old messages keep working after the bot restarts. Only the person who ran the
+    command can switch tabs."""
+
+    def __init__(self, cmd: str, tab: str, user_id: int, key: str, active: bool = False):
+        upgrade = data.upgrade_label(data.HEROES[key]) if cmd == "qi" and key in data.HEROES else "SP"
+        super().__init__(discord.ui.Button(
+            label=upgrade if tab == "sp" else "Base",
+            style=discord.ButtonStyle.primary if active else discord.ButtonStyle.secondary,
+            disabled=active,
+            custom_id=f"tab:{cmd}:{tab}:{user_id}:{key}",
+        ))
+        self.cmd, self.tab, self.user_id, self.key = cmd, tab, user_id, key
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match):
+        return cls(match["cmd"], match["tab"], int(match["user"]), match["key"])
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "Only the person who ran this command can switch tabs. Run it yourself to get your own.",
+                ephemeral=True)
+            return
+        if self.cmd == "qi":
+            hero, build = data.HEROES.get(self.key), data.BUILDS.get(self.key)
+            if not hero:
+                await interaction.response.send_message("That hero is no longer in the data.", ephemeral=True)
+                return
+            await interaction.response.edit_message(
+                embeds=_quickinfo_embeds(hero, build, sp=self.tab == "sp"),
+                view=_tabs("qi", self.key, self.user_id, self.tab))
+            return
+        stem = f"sp {self.key}" if self.tab == "sp" else self.key
+        if not (path := find_image(stem)):
+            await interaction.response.send_message("That build image is no longer available.", ephemeral=True)
+            return
+        await interaction.response.edit_message(
+            embed=_build_embed(stem, path), attachments=[_build_file(path)],
+            view=_tabs("bd", self.key, self.user_id, self.tab))
+
+
+def _tabs(cmd: str, key: str, user_id: int, active: str = "base") -> discord.ui.View | None:
+    """Base and SP buttons, the shown tab highlighted; None if the ID would be too long."""
+    if len(f"tab:{cmd}:base:{user_id}:{key}") > 100:   # Discord's custom ID limit
+        return None
+    view = discord.ui.View(timeout=None)
+    for tab in ("base", "sp"):
+        view.add_item(TabButton(cmd, tab, user_id, key, active=tab == active))
+    return view
+
+
+client.add_dynamic_items(TabButton)
+
+
+def _upload_name(path: str) -> str:
+    """Discord turns spaces in uploaded file names into underscores; match it so
+    attachment:// finds the image ("SP Rachel.png")."""
+    return os.path.basename(path).replace(" ", "_")
+
+
+def _build_file(path: str) -> discord.File:
+    return discord.File(path, filename=_upload_name(path))
+
+
+def _build_embed(stem: str, path: str) -> discord.Embed:
+    embed = discord.Embed(title=_stem_display(stem), color=0x4169E1)
+    embed.set_image(url=f"attachment://{_upload_name(path)}")
+    embed.set_footer(text=_FOOTER)
+    return embed
+
+
+# ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 
@@ -519,6 +617,9 @@ async def quickinfo(interaction: discord.Interaction, hero: str = None):
             await interaction.response.send_message(embeds=embeds, file=discord.File(local_img))
             return
 
+    if build_info and build_info.get("sp_talent") and (view := _tabs("qi", hero_key, interaction.user.id)):
+        await interaction.response.send_message(embeds=embeds, view=view)
+        return
     await interaction.response.send_message(embeds=embeds)
 
 
@@ -526,17 +627,17 @@ async def quickinfo(interaction: discord.Interaction, hero: str = None):
 @app_commands.describe(hero="Hero name")
 @app_commands.autocomplete(hero=_build_ac)
 async def cmd_build(interaction: discord.Interaction, hero: str):
-    img_path = find_image(hero.lower())
-    display_name = _stem_display(hero.lower())
+    stem = hero.lower()
+    img_path = find_image(stem)
     if not img_path:
         await interaction.response.send_message(
-            f"No build image available for **{display_name}**.", ephemeral=True
+            f"No build image available for **{_stem_display(stem)}**.", ephemeral=True
         )
         return
-    embed = discord.Embed(title=display_name, color=0x4169E1)
-    embed.set_image(url=f"attachment://{os.path.basename(img_path)}")
-    embed.set_footer(text=_FOOTER)
-    await interaction.response.send_message(embed=embed, file=discord.File(img_path))
+    kwargs = {"embed": _build_embed(stem, img_path), "file": _build_file(img_path)}
+    if _has_sp_build(stem) and (view := _tabs("bd", stem, interaction.user.id)):
+        kwargs["view"] = view
+    await interaction.response.send_message(**kwargs)
 
 
 @tree.command(name="bonds", description="Show bond information for a hero")

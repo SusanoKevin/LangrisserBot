@@ -155,6 +155,7 @@ def test_first_load_failure_without_saved_copy_uses_what_loaded(isolated, monkey
 # --- new-hero announcements -----------------------------------------------
 
 def _reload_to(monkeypatch, heroes):
+    monkeypatch.setattr(data, "BUILDS", {})           # upgrades come from the SP flag here
     monkeypatch.setattr(data, "_latest_data_sha", lambda: "new")
     monkeypatch.setattr(data, "_last_commit_sha", "old")
     monkeypatch.setattr(data, "_load_ok", True)
@@ -180,6 +181,29 @@ def test_new_sp_version_is_announced_once(monkeypatch):
     assert _reload_to(monkeypatch, after) == (True, ["Ilia", "Leon SP"])
     monkeypatch.setattr(data, "HEROES", after)
     assert _reload_to(monkeypatch, dict(after)) == (True, [])
+
+
+def test_r_hero_upgrade_is_announced_as_ssr(monkeypatch):
+    scott = _hero("Scott") | {"rarity": "R"}
+    monkeypatch.setattr(data, "HEROES", {"scott": scott})
+    monkeypatch.setattr(data, "BUILDS", {"scott": {"sp_talent": None}})
+
+    def reload():
+        data.__dict__.update(HEROES={"scott": dict(scott)}, BUILDS={"scott": {"sp_talent": {"name": "Shining Vow"}}})
+        return True
+    monkeypatch.setattr(data, "_latest_data_sha", lambda: "new")
+    monkeypatch.setattr(data, "_last_commit_sha", "old")
+    monkeypatch.setattr(data, "_load_ok", True)
+    monkeypatch.setattr(data, "load_all", reload)
+    assert data.check_for_updates() == (True, ["Scott SSR"])
+
+
+@pytest.mark.parametrize("hero,label", [
+    ({"rarity": "R", "sp": False}, "SSR"), ({"rarity": "R", "sp": True}, "SP"),
+    ({"rarity": "N", "sp": True}, "SP"), ({"rarity": "SR", "sp": True}, "SP"), ({"rarity": "SSR", "sp": True}, "SP"),
+])
+def test_upgrade_label(hero, label):
+    assert data.upgrade_label(hero) == label
 
 
 def test_renamed_sp_hero_is_not_announced_again(monkeypatch):

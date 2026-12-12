@@ -8,6 +8,13 @@ import data
 
 CYRILLIC = re.compile("[а-яА-ЯёЁ]")
 
+# Problems in BannerNews's own data as of 2026-12-12; the health report is right to list them
+KNOWN_UPSTREAM = ("SP heroes without an SP talent: Jugler", "Scott's SP talent text")
+
+
+def new_problems() -> list[str]:
+    return [p for p in data.health_report() if not any(k in p for k in KNOWN_UPSTREAM)]
+
 
 @pytest.fixture(scope="module", autouse=True)
 def loaded():
@@ -130,7 +137,7 @@ def test_items_enchants_and_skills_loaded():
 
 
 def test_health_report_is_clean():
-    assert data.health_report() == []
+    assert new_problems() == []
 
 
 def _no_file_list():
@@ -180,7 +187,7 @@ def test_offline_mode_uses_only_the_saved_copy(tmp_path, monkeypatch):
     assert data.load_all() is True
     assert data.HEROES == heroes and data._load_ok
     assert data.check_for_updates() == (False, [])
-    assert data.health_report() == []
+    assert new_problems() == []
 
 
 def test_offline_mode_without_saved_copy_fails_cleanly(tmp_path, monkeypatch):
@@ -291,3 +298,23 @@ def test_saved_copy_has_no_russian(tmp_path, monkeypatch):
 def test_heroes_carry_no_russian_name():
     assert not any("name_ru" in h or "faction_codes" in h for h in data.HEROES.values())
     assert not any("name_ru" in t for t in (*data.SOLDIERS.values(), *data.ITEMS.values()))
+
+
+# --- SP talents -----------------------------------------------------------
+
+def test_sp_heroes_have_english_sp_talents():
+    sp = {k: b["sp_talent"] for k, b in data.BUILDS.items() if b.get("sp_talent")}
+    assert len(sp) >= 25
+    assert sp["leon"]["name"] == "Return of the Blue Dragon"
+    assert sp["leon"]["icon"].endswith("SP.png")
+    assert not [k for k, t in sp.items() if CYRILLIC.search(t["name"] + t["desc"])]
+
+
+def test_untranslated_sp_talent_text_is_hidden_and_reported():
+    assert data.BUILDS["scott"]["sp_talent"]["desc"] == ""
+    assert any("Scott's SP talent text" in p for p in data.health_report())
+
+
+def test_sp_talent_is_matched_by_hero_not_by_the_broken_index():
+    # Jugler's index column points at Bozena's talent upstream
+    assert data.BUILDS["jugler"]["sp_talent"] is None

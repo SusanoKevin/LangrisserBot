@@ -225,6 +225,10 @@ def hero_images(ru: str) -> dict[str, str]:
     }
 
 
+def sp_talent_icon(ru: str) -> str:
+    return _IMG + "heroes/talent/" + _quote(ru.strip(), "SP.png") if ru.strip() else ""
+
+
 def soldier_icon(ru: str) -> str:
     return _IMG + "soldIcons/all/" + _quote(ru.strip(), ".png") if ru.strip() else ""
 

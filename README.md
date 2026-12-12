@@ -8,15 +8,17 @@ Game data is synced live from the community-maintained bannernews repository on 
 
 | Command | Description |
 |---|---|
-| `/quickinfo [hero]` | Faction, rarity, full talent, exclusive item, soldier bonuses, recommended soldiers and gear restrictions. Omit the hero to list all heroes. |
+| `/quickinfo [hero]` | Faction, rarity, full talent, exclusive item, soldier bonuses, recommended soldiers and gear restrictions. Heroes with an upgraded version get **Base** / **SP** buttons (**SSR** for R heroes) that switch to its talent and soldiers. Omit the hero to list all heroes. |
 | `/gear <hero>` | BannerNews recommended build: enchantments, weapon, armor, helmet, accessory, soldiers, PvE/PvP rating. |
 | `/skills <hero>` | A hero's personal skills with cost, cooldown, range and span. |
-| `/build <hero>` | Community build image, where one exists. |
+| `/build <hero>` | Community build image, where one exists. If there is also an SP image (`SP <hero>.png`), **Base** / **SP** buttons switch between them. |
 | `/bonds <hero>` | A hero's DEF/ATK bond partners and who needs them. |
 | `/faction <name>` | All heroes in a faction grouped by rarity. |
 | `/soldier <name>` | Soldier stats, move type, description and the heroes who use it. |
 | `/item <name>` | Common equipment stats and effect. |
 | `/enchant <name>` | Enchantment 2-piece and 4-piece bonuses. |
+
+Only the person who ran a command can press its buttons, and they keep working after the bot restarts.
 
 ## Setup
 

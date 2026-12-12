@@ -327,7 +327,31 @@ def _build_entry(name_en: str, row: list) -> dict:
         "weapons":        _names.weapons_in(_field(row, 24)),
         "armor":          _names.armor(_field(row, 25)),
         "rec":            None,
+        "sp_talent":      None,
     }
+
+
+def _sp_talents(js: str) -> dict[str, dict]:
+    """SPtalent: hero, Russian talent name, English description, English name.
+
+    Matched by hero name, not by the dataTable index column, which is off for
+    some heroes upstream. Returns {Russian hero key: talent}.
+    """
+    if "var SPtalent" not in js:
+        return {}
+    talents = {}
+    for row in _extract_array(js, "SPtalent")[1:]:
+        if (name := _field(row, 3)) and (hero := _field(row, 0)):
+            desc = _clean_html(_field(row, 2))
+            if bannernews.CYRILLIC.search(desc):   # not translated upstream yet: hide it
+                _names.untranslated.add(f"{_names.hero(hero) or 'a hero'}'s SP talent text")
+                desc = ""
+            talents[hero.lower()] = {
+                "name": _game_fix("skills", name),
+                "desc": desc,
+                "icon": bannernews.sp_talent_icon(hero),
+            }
+    return talents
 
 
 def _rec_entry(row: list, exclusive: dict[str, str]) -> dict | None:
@@ -384,10 +408,13 @@ def load_builds() -> dict:
     for f in ("en_data.js", "dataTableChrisLLR_en.js"):
         js = _fetch(f)
         exclusive = {}   # hero key -> exclusive item; recommended gear names the hero for it
+        sp_talents = _sp_talents(js)
         for row in _extract_array(js, "dataTable")[1:]:
             if not (name_en := _names.hero(_field(row, 0))):
                 continue
             entry = _build_entry(name_en, row)
+            if _field(row, 4) == "SP":
+                entry["sp_talent"] = sp_talents.get(_field(row, 0).lower())
             entry["item_name"] = game_names.get(_game_hero_key(name_en), entry["item_name"])
             builds[name_en.lower()] = entry
             item = entry["item_name"]
@@ -515,7 +542,7 @@ def check_for_updates() -> tuple[bool, list[str]]:
     Reload when upstream data changed, or when the last load failed. The first
     call after a good load only records the commit. The commit is recorded only
     after a reload succeeds, so a failed reload is retried on the next call.
-    Returns (reloaded, new hero names and "<name> SP" for new SP versions).
+    Returns (reloaded, new hero names and "<name> SP" / "<name> SSR" for new upgraded versions).
     """
     global _last_commit_sha
     if _OFFLINE:
@@ -526,21 +553,33 @@ def check_for_updates() -> tuple[bool, list[str]]:
         return False, []
     ids = lambda heroes: {h.get(f) for h in heroes for f in ("name", "portrait")} - {None, ""}
     old = ids(HEROES.values())
-    old_sp = ids(h for h in HEROES.values() if h.get("sp"))
+    old_up = ids(_upgraded())
     if not load_all():
         return False, []
     _last_commit_sha = sha
     if not old:
         return True, []
     # A renamed hero keeps their portrait, so a hero is new only if both name and portrait are.
-    # An SP version is a flag on the hero's existing entry; announce it as "<name> SP".
+    # An upgraded version is part of the hero's existing entry; announce it as "<name> SP"/"SSR".
     news = []
+    upgraded = {id(h) for h in _upgraded()}
     for h in sorted(HEROES.values(), key=lambda h: h["name"]):
         if h["name"] not in old and h["portrait"] not in old:
             news.append(h["name"])
-        elif h["sp"] and h["name"] not in old_sp and h["portrait"] not in old_sp:
-            news.append(f"{h['name']} SP")
+        elif id(h) in upgraded and h["name"] not in old_up and h["portrait"] not in old_up:
+            news.append(f"{h['name']} {upgrade_label(h)}")
     return True, news
+
+
+def upgrade_label(hero: dict) -> str:
+    """What a hero's upgraded version is called: R heroes get an SSR version, the rest SP.
+    The SP flag wins, since a few R and N heroes do get an SP version."""
+    return "SP" if hero.get("sp") or hero.get("rarity") != "R" else "SSR"
+
+
+def _upgraded() -> list[dict]:
+    """Heroes with an upgraded version: flagged SP, or with an SP/SSR talent in their build."""
+    return [h for k, h in HEROES.items() if h.get("sp") or (BUILDS.get(k) or {}).get("sp_talent")]
 
 
 # ---------------------------------------------------------------------------
@@ -584,6 +623,9 @@ def health_report() -> list[str]:
         problems.append(f"{len(gaps)} names without an English translation (hidden): {', '.join(gaps[:10])}")
     if leaks := _cyrillic_entries():
         problems.append(f"{len(leaks)} entries show Cyrillic text: {', '.join(leaks[:10])}")
+    if no_sp := sorted(h["name"] for k, h in HEROES.items()
+                       if h.get("sp") and k in BUILDS and not BUILDS[k].get("sp_talent")):
+        problems.append(f"{len(no_sp)} SP heroes without an SP talent: {', '.join(no_sp[:10])}")
     if missing := [h["name"] for k, h in HEROES.items() if k not in BUILDS]:
         problems.append(f"{len(missing)} heroes without a build: {', '.join(missing[:10])}")
     texts = [b["talent_desc"] + b["item_desc"] for b in BUILDS.values()]
